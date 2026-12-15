@@ -33,13 +33,13 @@ def dot_geometric(a, b):
 
 
 if __name__ == "__main__":
-    a, b = [1, 2, 3], [4, -5, 6]
+    a, b = [2,2,2], [4, 1, 6]
     print("sum form:      ", dot(a, b))
     print("geometric form:", dot_geometric(a, b))
     print("theta (deg):   ", math.degrees(angle(a, b)))
     print("cosine:        ", cosine(a, b))
 
-    assert dot(a, b) == 12
+    assert dot(a, b) == 22
     assert math.isclose(dot(a, b), dot_geometric(a, b))
     assert math.isclose(angle([1, 0], [0, 1]), math.pi / 2)
     assert math.isclose(cosine([1, 2], [2, 4]), 1.0)    # same direction
