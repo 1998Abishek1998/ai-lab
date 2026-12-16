@@ -128,7 +128,6 @@ if __name__ == "__main__":
     assert Y.shape == (32, 1)     # one prediction per delivery
     assert (H >= 0).all()
 
-    # --- size mismatch: (32x4) @ (3x16), 4 != 3 ---
     X_bad = rng.random((32, 4))
     try:
         two_layer(X_bad, W1, b1, W2, b2)
@@ -136,12 +135,9 @@ if __name__ == "__main__":
     except ValueError as e:
         print("mismatch error:", e)
 
-    # fix 1: wrong data -> keep the 3 features W1 expects
     assert two_layer(X_bad[:, :3], W1, b1, W2, b2).shape == (32, 1)
-    # fix 2: 4 real features -> W1 needs 4 rows
     assert two_layer(X_bad, rng.standard_normal((4, 16)), b1, W2, b2).shape == (32, 1)
 
-    # --- every cosine similarity at once: (k, d) @ (d,) -> (k,) ---
     docs = np.array([[2, 2, 2],
                      [4, 1, 6],
                      [10, 20, 30],
@@ -154,12 +150,9 @@ if __name__ == "__main__":
     assert np.allclose(sims[2:], [1.0, -1.0])    # same direction, opposite
     assert raises_value_error(cosine_all, [[0, 0, 0]], query)
 
-    # --- gotchas ---
-    # (32, 1) - (32,) does NOT fail: it silently broadcasts to (32, 32)
     target = rng.random(32)
     assert (Y - target).shape == (32, 32)
-    assert (Y.ravel() - target).shape == (32,)   # ravel: (32, 1) -> (32,)
-
+    assert (Y.ravel() - target).shape == (32,)   
     # PyTorch nn.Linear stores W as (out, in) and computes X @ W.T + b: same maths
     W_torch = W1.T                               # (16, 3)
     assert np.allclose(X @ W_torch.T + b1, Z1)
