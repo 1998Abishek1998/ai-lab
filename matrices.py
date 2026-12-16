@@ -214,4 +214,48 @@ if __name__ == "__main__":
     assert np.isclose(sims[3], -1.0)             # opposite
     assert raises_value_error(cosine_all, [[0, 0, 0]], query)
 
+    # ============================================================
+    # Gotchas
+    # ============================================================
+    print("--- gotchas ---")
+
+    # gotcha 1: (32, 1) - (32,) does NOT fail, it silently becomes (32, 32)
+    pred = Y                                  # (32, 1)  column
+    target = rng.random(32)                   # (32,)    flat
+    wrong = pred - target
+    print("(32,1) - (32,) ->", wrong.shape)   # (32, 32): every pred minus every target
+    assert wrong.shape == (32, 32)            # no error, just wrong
+    right = pred.ravel() - target             # ravel: (32, 1) -> (32,)
+    assert right.shape == (32,)               # one error per delivery
+    assert np.allclose(right, pred[:, 0] - target)
+
+    # gotcha 2: PyTorch nn.Linear stores W as (out, in) and does X @ W.T + b
+    W_torch = W1.T                            # (16, 3): same numbers, stored flipped
+    assert W_torch.shape == (16, 3)
+    assert np.allclose(X @ W_torch.T + b1, dense(X, W1, b1))  # same maths
+
+    # gotcha 3: A @ B is not B @ A, often only one order is even valid
+    assert (X @ W1).shape == (32, 16)
+    assert raises_value_error(np_matmul, W1, X)  # (3x16) @ (32x3): 16 != 32
+
+    # ============================================================
+    # Self-check (answer before reading the asserts)
+    # ============================================================
+    # Q1: X (64, 10) @ W (10, 3) -> ?
+    Xq, Wq = rng.random((64, 10)), rng.random((10, 3))
+    out = Xq @ Wq
+    assert out.shape == (64, 3)
+    # out[i][j] = example i's 10 features dotted with W's column j (output unit j)
+    assert np.isclose(out[5, 2], Xq[5] @ Wq[:, 2])
+
+    # Q2: layer 128 -> 64: weights = 128 * 64, biases = 64 (one per output)
+    W128, b64 = np.zeros((128, 64)), np.zeros(64)
+    assert W128.size == 8192 and b64.size == 64  # 8256 parameters total
+
+    # Q3: (32, 4) + (4,) works: shapes line up from the right, 4 == 4,
+    # so the same bias row is added to all 32 rows
+    Z, bias = np.zeros((32, 4)), np.array([1, 2, 3, 4])
+    assert (Z + bias).shape == (32, 4)
+    assert ((Z + bias) == bias).all()            # every row got the same bias
+
     print("ok")
