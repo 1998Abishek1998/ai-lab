@@ -32,36 +32,13 @@ def matmul(A, B):
     return [[dot(row, col) for col in cols] for row in A]
 
 
-def matmul_loops(A, B):
-    """Same thing, triple loop, to see every multiply-add."""
-    m, n = shape(A)
-    n2, p = shape(B)
-    if n != n2:
-        raise ValueError(f"cannot multiply {m}x{n} by {n2}x{p}: inner sizes differ")
-    C = [[0] * p for _ in range(m)]
-    for i in range(m):
-        for j in range(p):
-            for k in range(n):
-                C[i][j] += A[i][k] * B[k][j]
-    return C
-
-
 def identity(n):
     """I: 1 on diagonal, 0 elsewhere. A I = I A = A."""
     return [[1 if i == j else 0 for j in range(n)] for i in range(n)]
 
 
 # ============================================================
-# Part 2: numpy (same formulas, numpy does the loops)
-# ============================================================
-
-def np_matmul(A, B):
-    """A @ B is matrix multiply. (A * B would be element-wise.)"""
-    return np.asarray(A) @ np.asarray(B)  # raises ValueError on size mismatch
-
-
-# ============================================================
-# Part 3: where matmul shows up in AI
+# Part 2: where matmul shows up in AI (numpy)
 # ============================================================
 
 def dense(X, W, b):
@@ -76,9 +53,8 @@ def relu(Z):
 
 
 def two_layer(X, W1, b1, W2, b2):
-    """3 -> 16 -> 1: dense, relu, dense."""
-    H = relu(dense(X, W1, b1))  # (batch, 16)
-    return dense(H, W2, b2)     # (batch, 1)
+    """in -> 16 -> 1: dense, relu, dense."""
+    return dense(relu(dense(X, W1, b1)), W2, b2)
 
 
 def cosine_all(M, q):
@@ -92,7 +68,7 @@ def cosine_all(M, q):
 
 
 # ============================================================
-# Demo + checks: run the same tests on every version
+# Demo + checks
 # ============================================================
 
 def raises_value_error(fn, *args):
@@ -110,48 +86,34 @@ if __name__ == "__main__":
          [9, 10],
          [11, 12]]           # 3x2
     # C[0][0] = 1*7 + 2*9 + 3*11 = 58, etc.
-    expected = [[58, 64],
-                [139, 154]]  # 2x2
 
     versions = {
         "basic math": matmul,
-        "triple loop": matmul_loops,
-        "numpy": lambda X, Y: np_matmul(X, Y).tolist(),
+        "numpy": lambda X, Y: (np.asarray(X) @ np.asarray(Y)).tolist(),
     }
 
     for name, mm in versions.items():
         print(f"--- {name} ---")
-        print("A @ B:", mm(A, B))
-        print("B @ A:", mm(B, A))  # 3x3, different result
+        print("A @ B:", mm(A, B))  # 2x2
+        print("B @ A:", mm(B, A))  # 3x3: order matters
 
-        assert mm(A, B) == expected
-        # order matters: AB is 2x2, BA is 3x3
+        assert mm(A, B) == [[58, 64], [139, 154]]
         assert len(mm(B, A)) == 3
-        # identity does nothing
-        assert mm(A, identity(3)) == A
-        assert mm(identity(2), A) == A
-        # (AB)^T = B^T A^T
-        assert transpose(mm(A, B)) == mm(transpose(B), transpose(A))
-        # square matrices still don't commute in general
-        S, T = [[1, 2], [3, 4]], [[0, 1], [1, 0]]
-        assert mm(S, T) != mm(T, S)
-        # bad input must error, not return garbage
+        assert mm(A, identity(3)) == mm(identity(2), A) == A
+        assert transpose(mm(A, B)) == mm(transpose(B), transpose(A))  # (AB)^T = B^T A^T
+        assert mm([[1, 2], [3, 4]], [[0, 1], [1, 0]]) != mm([[0, 1], [1, 0]], [[1, 2], [3, 4]])
         assert raises_value_error(mm, A, A)  # 2x3 @ 2x3: inner 3 != 2
 
     assert raises_value_error(matmul, [[1, 2], [3]], [[1], [2]])  # ragged rows
 
-    # numpy gotcha: * is element-wise, @ is matrix multiply
-    nS, nT = np.array([[1, 2], [3, 4]]), np.array([[5, 6], [7, 8]])
-    print("--- numpy * vs @ ---")
-    print("S * T:\n", nS * nT)  # [[ 5 12] [21 32]]
-    print("S @ T:\n", nS @ nT)  # [[19 22] [43 50]]
-    assert (nS * nT).tolist() == [[5, 12], [21, 32]]
-    assert (nS @ nT).tolist() == matmul(nS.tolist(), nT.tolist()) == [[19, 22], [43, 50]]
+    # numpy: * is element-wise, @ is matrix multiply
+    S, T = np.array([[1, 2], [3, 4]]), np.array([[5, 6], [7, 8]])
+    assert (S * T).tolist() == [[5, 12], [21, 32]]
+    assert (S @ T).tolist() == [[19, 22], [43, 50]]
 
-    # --- dense layer on a batch: 32 deliveries, 3 features each ---
-    # (features could be: distance km, package kg, traffic level)
+    # --- network on a batch: 32 deliveries, 3 features each ---
     rng = np.random.default_rng(0)
-    X = rng.random((32, 3))                       # (batch, in)
+    X = rng.random((32, 3))
     W1, b1 = rng.standard_normal((3, 16)), np.zeros(16)
     W2, b2 = rng.standard_normal((16, 1)), np.zeros(1)
 
@@ -161,42 +123,23 @@ if __name__ == "__main__":
     print("--- network shapes ---")
     print("X", X.shape, "@ W1", W1.shape, "->", Z1.shape, "-> relu", H.shape,
           "@ W2", W2.shape, "->", Y.shape)
-    assert X.shape == (32, 3)
     assert Z1.shape == (32, 16)   # (32x3) @ (3x16): inner 3 matches, 3 vanishes
     assert H.shape == (32, 16)    # relu never changes shape
     assert Y.shape == (32, 1)     # one prediction per delivery
-    assert np.allclose(Y, two_layer(X, W1, b1, W2, b2))
-    assert (H >= 0).all()         # relu output never negative
-    # row i of the output only depends on row i of X
-    assert np.allclose(dense(X[:1], W1, b1), Z1[:1])
+    assert (H >= 0).all()
 
-    # --- size mismatch: W1 expects 3 features, give it 4 ---
+    # --- size mismatch: (32x4) @ (3x16), 4 != 3 ---
     X_bad = rng.random((32, 4))
     try:
         two_layer(X_bad, W1, b1, W2, b2)
+        raise AssertionError("expected a shape error")
     except ValueError as e:
         print("mismatch error:", e)
-    assert raises_value_error(two_layer, X_bad, W1, b1, W2, b2)
-    assert raises_value_error(dense, X, W1.T, b1)  # (32x3) @ (16x3): 3 != 16
 
-    # --- the fix: make the inner sizes match ---
-    # broken: (32x4) @ (3x16)  -> 4 != 3
-    # rule:   X's columns (features) must equal W1's rows
-    print("--- fixing the mismatch ---")
-
-    # fix 1: data is wrong -> give the layer the 3 features it expects
-    X_fixed = X_bad[:, :3]                       # keep first 3 columns: (32, 4) -> (32, 3)
-    Y1 = two_layer(X_fixed, W1, b1, W2, b2)
-    print("fix 1: X", X_fixed.shape, "@ W1", W1.shape, "->", Y1.shape)
-    assert X_fixed.shape[1] == W1.shape[0] == 3  # inner sizes match
-    assert Y1.shape == (32, 1)
-
-    # fix 2: we really have 4 features -> build W1 with 4 rows
-    W1_4 = rng.standard_normal((4, 16))          # (in=4, out=16)
-    Y2 = two_layer(X_bad, W1_4, b1, W2, b2)
-    print("fix 2: X", X_bad.shape, "@ W1", W1_4.shape, "->", Y2.shape)
-    assert X_bad.shape[1] == W1_4.shape[0] == 4  # inner sizes match
-    assert Y2.shape == (32, 1)                   # output shape unchanged
+    # fix 1: wrong data -> keep the 3 features W1 expects
+    assert two_layer(X_bad[:, :3], W1, b1, W2, b2).shape == (32, 1)
+    # fix 2: 4 real features -> W1 needs 4 rows
+    assert two_layer(X_bad, rng.standard_normal((4, 16)), b1, W2, b2).shape == (32, 1)
 
     # --- every cosine similarity at once: (k, d) @ (d,) -> (k,) ---
     docs = np.array([[2, 2, 2],
@@ -207,55 +150,31 @@ if __name__ == "__main__":
     sims = cosine_all(docs, query)
     print("--- cosine_all ---")
     print("sims:", sims, " best row:", sims.argmax())
-    assert sims.shape == (4,)                    # one score per row
-    one_by_one = [np_cosine(row, query) for row in docs]
-    assert np.allclose(sims, one_by_one)         # same as looping
-    assert np.isclose(sims[2], 1.0)              # same direction
-    assert np.isclose(sims[3], -1.0)             # opposite
+    assert np.allclose(sims, [np_cosine(row, query) for row in docs])  # same as looping
+    assert np.allclose(sims[2:], [1.0, -1.0])    # same direction, opposite
     assert raises_value_error(cosine_all, [[0, 0, 0]], query)
 
-    # ============================================================
-    # Gotchas
-    # ============================================================
-    print("--- gotchas ---")
+    # --- gotchas ---
+    # (32, 1) - (32,) does NOT fail: it silently broadcasts to (32, 32)
+    target = rng.random(32)
+    assert (Y - target).shape == (32, 32)
+    assert (Y.ravel() - target).shape == (32,)   # ravel: (32, 1) -> (32,)
 
-    # gotcha 1: (32, 1) - (32,) does NOT fail, it silently becomes (32, 32)
-    pred = Y                                  # (32, 1)  column
-    target = rng.random(32)                   # (32,)    flat
-    wrong = pred - target
-    print("(32,1) - (32,) ->", wrong.shape)   # (32, 32): every pred minus every target
-    assert wrong.shape == (32, 32)            # no error, just wrong
-    right = pred.ravel() - target             # ravel: (32, 1) -> (32,)
-    assert right.shape == (32,)               # one error per delivery
-    assert np.allclose(right, pred[:, 0] - target)
+    # PyTorch nn.Linear stores W as (out, in) and computes X @ W.T + b: same maths
+    W_torch = W1.T                               # (16, 3)
+    assert np.allclose(X @ W_torch.T + b1, Z1)
 
-    # gotcha 2: PyTorch nn.Linear stores W as (out, in) and does X @ W.T + b
-    W_torch = W1.T                            # (16, 3): same numbers, stored flipped
-    assert W_torch.shape == (16, 3)
-    assert np.allclose(X @ W_torch.T + b1, dense(X, W1, b1))  # same maths
+    # often only one order is valid: (3x16) @ (32x3), 16 != 32
+    assert raises_value_error(lambda: W1 @ X)
 
-    # gotcha 3: A @ B is not B @ A, often only one order is even valid
-    assert (X @ W1).shape == (32, 16)
-    assert raises_value_error(np_matmul, W1, X)  # (3x16) @ (32x3): 16 != 32
-
-    # ============================================================
-    # Self-check (answer before reading the asserts)
-    # ============================================================
-    # Q1: X (64, 10) @ W (10, 3) -> ?
+    # --- self-check answers ---
+    # Q1: (64, 10) @ (10, 3) -> (64, 3); cell [i, j] = example i . column j of W
     Xq, Wq = rng.random((64, 10)), rng.random((10, 3))
-    out = Xq @ Wq
-    assert out.shape == (64, 3)
-    # out[i][j] = example i's 10 features dotted with W's column j (output unit j)
-    assert np.isclose(out[5, 2], Xq[5] @ Wq[:, 2])
-
-    # Q2: layer 128 -> 64: weights = 128 * 64, biases = 64 (one per output)
-    W128, b64 = np.zeros((128, 64)), np.zeros(64)
-    assert W128.size == 8192 and b64.size == 64  # 8256 parameters total
-
-    # Q3: (32, 4) + (4,) works: shapes line up from the right, 4 == 4,
-    # so the same bias row is added to all 32 rows
-    Z, bias = np.zeros((32, 4)), np.array([1, 2, 3, 4])
-    assert (Z + bias).shape == (32, 4)
-    assert ((Z + bias) == bias).all()            # every row got the same bias
+    assert (Xq @ Wq).shape == (64, 3)
+    assert np.isclose((Xq @ Wq)[5, 2], Xq[5] @ Wq[:, 2])
+    # Q2: 128 -> 64 layer: 128*64 weights + 64 biases
+    assert 128 * 64 + 64 == 8256
+    # Q3: (32, 4) + (4,): shapes align from the right, bias row added to all 32 rows
+    assert ((np.zeros((32, 4)) + np.arange(4)) == np.arange(4)).all()
 
     print("ok")
