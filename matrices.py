@@ -1,6 +1,6 @@
 import numpy as np
 
-from vectors import dot
+from vectors import dot, np_cosine
 
 
 # ============================================================
@@ -61,6 +61,37 @@ def np_matmul(A, B):
 
 
 # ============================================================
+# Part 3: where matmul shows up in AI
+# ============================================================
+
+def dense(X, W, b):
+    """One layer: X (batch, in) @ W (in, out) + b (out,) -> (batch, out).
+    b is added to every row (numpy broadcasting)."""
+    return X @ W + b
+
+
+def relu(Z):
+    """max(0, z) per element: keeps positives, zeros out negatives."""
+    return np.maximum(0, Z)
+
+
+def two_layer(X, W1, b1, W2, b2):
+    """3 -> 16 -> 1: dense, relu, dense."""
+    H = relu(dense(X, W1, b1))  # (batch, 16)
+    return dense(H, W2, b2)     # (batch, 1)
+
+
+def cosine_all(M, q):
+    """Cosine of q with every row of M in one shot.
+    M @ q gives every dot product at once; divide by each row's norm and q's norm."""
+    M, q = np.asarray(M, dtype=float), np.asarray(q, dtype=float)
+    norms = np.linalg.norm(M, axis=1) * np.linalg.norm(q)  # one norm per row
+    if np.any(norms == 0):
+        raise ValueError("cosine undefined for zero vector")
+    return np.clip((M @ q) / norms, -1.0, 1.0)
+
+
+# ============================================================
 # Demo + checks: run the same tests on every version
 # ============================================================
 
@@ -116,5 +147,71 @@ if __name__ == "__main__":
     print("S @ T:\n", nS @ nT)  # [[19 22] [43 50]]
     assert (nS * nT).tolist() == [[5, 12], [21, 32]]
     assert (nS @ nT).tolist() == matmul(nS.tolist(), nT.tolist()) == [[19, 22], [43, 50]]
+
+    # --- dense layer on a batch: 32 deliveries, 3 features each ---
+    # (features could be: distance km, package kg, traffic level)
+    rng = np.random.default_rng(0)
+    X = rng.random((32, 3))                       # (batch, in)
+    W1, b1 = rng.standard_normal((3, 16)), np.zeros(16)
+    W2, b2 = rng.standard_normal((16, 1)), np.zeros(1)
+
+    Z1 = dense(X, W1, b1)
+    H = relu(Z1)
+    Y = dense(H, W2, b2)
+    print("--- network shapes ---")
+    print("X", X.shape, "@ W1", W1.shape, "->", Z1.shape, "-> relu", H.shape,
+          "@ W2", W2.shape, "->", Y.shape)
+    assert X.shape == (32, 3)
+    assert Z1.shape == (32, 16)   # (32x3) @ (3x16): inner 3 matches, 3 vanishes
+    assert H.shape == (32, 16)    # relu never changes shape
+    assert Y.shape == (32, 1)     # one prediction per delivery
+    assert np.allclose(Y, two_layer(X, W1, b1, W2, b2))
+    assert (H >= 0).all()         # relu output never negative
+    # row i of the output only depends on row i of X
+    assert np.allclose(dense(X[:1], W1, b1), Z1[:1])
+
+    # --- size mismatch: W1 expects 3 features, give it 4 ---
+    X_bad = rng.random((32, 4))
+    try:
+        two_layer(X_bad, W1, b1, W2, b2)
+    except ValueError as e:
+        print("mismatch error:", e)
+    assert raises_value_error(two_layer, X_bad, W1, b1, W2, b2)
+    assert raises_value_error(dense, X, W1.T, b1)  # (32x3) @ (16x3): 3 != 16
+
+    # --- the fix: make the inner sizes match ---
+    # broken: (32x4) @ (3x16)  -> 4 != 3
+    # rule:   X's columns (features) must equal W1's rows
+    print("--- fixing the mismatch ---")
+
+    # fix 1: data is wrong -> give the layer the 3 features it expects
+    X_fixed = X_bad[:, :3]                       # keep first 3 columns: (32, 4) -> (32, 3)
+    Y1 = two_layer(X_fixed, W1, b1, W2, b2)
+    print("fix 1: X", X_fixed.shape, "@ W1", W1.shape, "->", Y1.shape)
+    assert X_fixed.shape[1] == W1.shape[0] == 3  # inner sizes match
+    assert Y1.shape == (32, 1)
+
+    # fix 2: we really have 4 features -> build W1 with 4 rows
+    W1_4 = rng.standard_normal((4, 16))          # (in=4, out=16)
+    Y2 = two_layer(X_bad, W1_4, b1, W2, b2)
+    print("fix 2: X", X_bad.shape, "@ W1", W1_4.shape, "->", Y2.shape)
+    assert X_bad.shape[1] == W1_4.shape[0] == 4  # inner sizes match
+    assert Y2.shape == (32, 1)                   # output shape unchanged
+
+    # --- every cosine similarity at once: (k, d) @ (d,) -> (k,) ---
+    docs = np.array([[2, 2, 2],
+                     [4, 1, 6],
+                     [10, 20, 30],
+                     [-1, -2, -3]])
+    query = np.array([1, 2, 3])
+    sims = cosine_all(docs, query)
+    print("--- cosine_all ---")
+    print("sims:", sims, " best row:", sims.argmax())
+    assert sims.shape == (4,)                    # one score per row
+    one_by_one = [np_cosine(row, query) for row in docs]
+    assert np.allclose(sims, one_by_one)         # same as looping
+    assert np.isclose(sims[2], 1.0)              # same direction
+    assert np.isclose(sims[3], -1.0)             # opposite
+    assert raises_value_error(cosine_all, [[0, 0, 0]], query)
 
     print("ok")
