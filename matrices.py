@@ -179,6 +179,25 @@ if __name__ == "__main__":
     assert raises_value_error(two_layer, X_bad, W1, b1, W2, b2)
     assert raises_value_error(dense, X, W1.T, b1)  # (32x3) @ (16x3): 3 != 16
 
+    # --- the fix: make the inner sizes match ---
+    # broken: (32x4) @ (3x16)  -> 4 != 3
+    # rule:   X's columns (features) must equal W1's rows
+    print("--- fixing the mismatch ---")
+
+    # fix 1: data is wrong -> give the layer the 3 features it expects
+    X_fixed = X_bad[:, :3]                       # keep first 3 columns: (32, 4) -> (32, 3)
+    Y1 = two_layer(X_fixed, W1, b1, W2, b2)
+    print("fix 1: X", X_fixed.shape, "@ W1", W1.shape, "->", Y1.shape)
+    assert X_fixed.shape[1] == W1.shape[0] == 3  # inner sizes match
+    assert Y1.shape == (32, 1)
+
+    # fix 2: we really have 4 features -> build W1 with 4 rows
+    W1_4 = rng.standard_normal((4, 16))          # (in=4, out=16)
+    Y2 = two_layer(X_bad, W1_4, b1, W2, b2)
+    print("fix 2: X", X_bad.shape, "@ W1", W1_4.shape, "->", Y2.shape)
+    assert X_bad.shape[1] == W1_4.shape[0] == 4  # inner sizes match
+    assert Y2.shape == (32, 1)                   # output shape unchanged
+
     # --- every cosine similarity at once: (k, d) @ (d,) -> (k,) ---
     docs = np.array([[2, 2, 2],
                      [4, 1, 6],
