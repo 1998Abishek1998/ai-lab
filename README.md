@@ -183,3 +183,9 @@ raw,          200 steps: w 3.4880 b 3.4262   (lr 0.005, b far off)
 - If `h` is too large, the slope is wrong. If `h` is too small (below about `1e-8`), floating-point rounding swamps the answer.
 - A learning rate that is too high makes the loss explode. One that is too low makes training crawl.
 - Features on very different scales slow gradient descent down. Standardisation fixes this.
+
+### Self-check
+
+1. **Central difference, `h = 0.1`, `x²` at `x = 3`:** `(3.1² - 2.9²) / 0.2 = (9.61 - 8.41) / 0.2 = 6`. Exact apart from float rounding (`5e-15`). Central difference has no `h²` error for `x²` because its third derivative is 0, so even a big `h` works.
+2. **Gradient `(−6, 4)`:** step against it. `w1` goes up (slope negative, downhill is to the right), `w2` goes down. `w1` moves 1.5× as far, since its slope is steeper.
+3. **Loss grows every step:** lower the learning rate first, about 10× smaller. Rising loss means each step overshoots the valley. On `(w-3)²`, `lr=1.1` diverges and `lr=0.11` converges. If it still rises, check the gradient with finite differences (wrong sign?) and the feature scales.
