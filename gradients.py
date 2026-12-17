@@ -2,13 +2,32 @@ import numpy as np
 
 
 # ============================================================
-# Part 1: derivatives (plain Python)
+# Part 1: numerical derivative by finite differences (plain Python)
 # ============================================================
 # f'(x) = slope of f at x = how much f changes per tiny step in x.
 #   f'(x) > 0: f goes up to the right, so step left to go down.
 #   f'(x) < 0: f goes down to the right, so step right.
 #   f'(x) = 0: flat, a minimum (or max / saddle).
 # Gradient descent: w = w - lr * f'(w). Always steps downhill.
+#
+# Finite difference: no calculus, just evaluate f at two nearby points
+# and divide rise by run. Definition of derivative with h kept small, not -> 0.
+#   forward   (f(x+h) - f(x))   / h     error ~ h      (one-sided, leans right)
+#   backward  (f(x)   - f(x-h)) / h     error ~ h      (one-sided, leans left)
+#   central   (f(x+h) - f(x-h)) / 2h    error ~ h^2    (symmetric, errors cancel)
+# Choosing h:
+#   too big:   chord misses the curve (truncation error)
+#   too small: f(x+h) and f(x) agree in almost every digit, subtraction
+#              leaves floating-point noise (rounding error)
+#   central sweet spot ~1e-5 for float64.
+
+def forward_diff(f, x, h=1e-5):
+    return (f(x + h) - f(x)) / h
+
+
+def backward_diff(f, x, h=1e-5):
+    return (f(x) - f(x - h)) / h
+
 
 def derivative(f, x, h=1e-5):
     """Central difference: (f(x+h) - f(x-h)) / 2h. Slope from two nearby points."""
@@ -77,6 +96,25 @@ if __name__ == "__main__":
     assert abs(derivative(f, 3) - 6) < 1e-6
     assert abs(derivative(f, -2) + 4) < 1e-6   # negative slope left of the bottom
     assert abs(derivative(f, 0)) < 1e-6        # flat at the minimum
+
+    # --- finite differences: forward vs backward vs central ---
+    # x^3 at x=1: true slope 3. Forward/backward miss by ~3h, central by ~h^2.
+    cube, true = lambda x: x ** 3, 3.0
+    print("--- finite differences on x^3 at x=1 (true 3) ---")
+    print(f"{'h':>7} {'forward err':>12} {'backward err':>13} {'central err':>12}")
+    for h in [1e-1, 1e-2, 1e-3, 1e-5, 1e-8, 1e-12]:
+        fe = abs(forward_diff(cube, 1, h) - true)
+        be = abs(backward_diff(cube, 1, h) - true)
+        ce = abs(derivative(cube, 1, h) - true)
+        print(f"{h:>7.0e} {fe:>12.2e} {be:>13.2e} {ce:>12.2e}")
+
+    # central beats one-sided at the same h
+    assert abs(derivative(cube, 1, 1e-2) - true) < abs(forward_diff(cube, 1, 1e-2) - true)
+    # shrinking h 10x: one-sided error shrinks ~10x, central ~100x
+    assert 9 < abs(forward_diff(cube, 1, 1e-2) - 3) / abs(forward_diff(cube, 1, 1e-3) - 3) < 11
+    assert 90 < abs(derivative(cube, 1, 1e-2) - 3) / abs(derivative(cube, 1, 1e-3) - 3) < 110
+    # too small h: rounding noise wins, worse than a sensible h
+    assert abs(derivative(cube, 1, 1e-12) - 3) > abs(derivative(cube, 1, 1e-5) - 3)
 
     # --- gradient: f(x, y) = x^2 + 3y  ->  [2x, 3] ---
     g = gradient(lambda v: v[0] ** 2 + 3 * v[1], [2.0, 5.0])

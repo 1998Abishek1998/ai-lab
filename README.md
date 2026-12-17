@@ -100,6 +100,30 @@ The plain-Python `matmul` says the same thing more plainly: `cannot multiply 32x
 | Gradient descent | `w -= lr * grad` | Step downhill, repeat |
 | MSE grad | `dL/dw = 2/n Xᵀ(p - y)` | Chain rule: `dL/dp · dp/dw` |
 
+### Numerical derivative by finite differences
+
+No calculus: evaluate `f` at two nearby points, divide rise by run. The derivative definition with `h` kept small instead of taken to 0.
+
+| Method | Formula | Error |
+|---|---|---|
+| Forward | `(f(x+h) - f(x)) / h` | `~h` |
+| Backward | `(f(x) - f(x-h)) / h` | `~h` |
+| Central | `(f(x+h) - f(x-h)) / 2h` | `~h²`, one-sided errors cancel |
+
+`x³` at `x=1` (true slope 3):
+
+```
+      h  forward err  central err
+  1e-01     3.10e-01     1.00e-02
+  1e-03     3.00e-03     1.00e-06
+  1e-05     3.00e-05     9.74e-11   <- sweet spot
+  1e-12     2.67e-04     1.00e-04   <- rounding noise wins
+```
+
+- `h` 10× smaller: forward error 10× smaller, central 100× smaller.
+- `h` too big: chord misses the curve. Too small: `f(x+h)` and `f(x)` share nearly every digit, subtraction leaves float noise. Use `~1e-5` with central.
+- Too slow for training (2 loss evaluations per weight). Used to check analytic gradients, not replace them.
+
 Learned:
 - **Sign of slope tells direction.** Positive: step left. Negative: step right. Zero: at the bottom.
 - **Learning rate is step size.** On `(w-3)²`: `lr=0.1` lands at 3, `lr=0.001` crawls to 0.54 in 100 steps, `lr=1.1` overshoots further every step and blows up.
