@@ -7,6 +7,7 @@ Each file runs its own checks: `python3 <file>.py` prints `ok` when every assert
 pip install numpy
 python3 vectors.py
 python3 matrices.py
+python3 gradients.py
 ```
 
 ## vectors.py
@@ -86,3 +87,23 @@ The plain-Python `matmul` says the same thing more plainly: `cannot multiply 32x
   - `(32, 4) + (32,)` fails: from the right it compares 4 with 32.
 - **PyTorch `nn.Linear(3, 16)`** stores `weight` as `(16, 3)`, i.e. `(out, in)`, one row per neuron, and computes `X @ W.T + b`. Same maths, transposed storage. Keep it in mind when loading weights from one library into another.
 - **Wrong order:** `W @ X` instead of `X @ W`. With `W1 (3,16) @ X (32,3)` the inner sizes are 16 vs 32, so it fails, which is the lucky case. When the sizes happen to match (e.g. `out == batch`) it runs and returns a wrongly shaped result with no error. Check order first, then assert the output shape.
+
+## gradients.py
+
+**Training means moving weights downhill on the loss.** Loss is one number saying how wrong the model is. Gradient says which way is uphill. Step the other way: `w = w - lr * grad`.
+
+| Idea | Formula | Meaning |
+|---|---|---|
+| Derivative | `(f(x+h) - f(x-h)) / 2h` | Slope at one point: change in f per tiny step in x |
+| Partial derivative | nudge one input, hold rest | Slope along one weight |
+| Gradient | `[∂f/∂w1, ∂f/∂w2, ...]` | All partials together. Points uphill, same shape as `w` |
+| Gradient descent | `w -= lr * grad` | Step downhill, repeat |
+| MSE grad | `dL/dw = 2/n Xᵀ(p - y)` | Chain rule: `dL/dp · dp/dw` |
+
+Learned:
+- **Sign of slope tells direction.** Positive: step left. Negative: step right. Zero: at the bottom.
+- **Learning rate is step size.** On `(w-3)²`: `lr=0.1` lands at 3, `lr=0.001` crawls to 0.54 in 100 steps, `lr=1.1` overshoots further every step and blows up.
+- **Gradient has the parameter's shape.** `w` is `(d,)`, so `dL/dw` is `(d,)`. One number per weight saying how to nudge it.
+- **Check analytic gradients numerically.** Compute both, `allclose` them. Catches a wrong formula before it silently trains badly.
+- **Chain rule is backprop.** Loss depends on prediction, prediction on weights: multiply the slopes. Deep nets just chain more layers.
+- Linear regression from zero weights recovers `y = 2x0 - 3x1 + 0.5` exactly, loss falling every step.
