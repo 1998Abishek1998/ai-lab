@@ -131,3 +131,19 @@ Learned:
 - **Check analytic gradients numerically.** Compute both, `allclose` them. Catches a wrong formula before it silently trains badly.
 - **Chain rule is backprop.** Loss depends on prediction, prediction on weights: multiply the slopes. Deep nets just chain more layers.
 - Linear regression from zero weights recovers `y = 2x0 - 3x1 + 0.5` exactly, loss falling every step.
+
+### Optimisers
+
+All three find `w = [2, -3], b = 0.5`. Only how `grad` is computed or scaled changes.
+
+| Optimiser | Update | Difference from GD |
+|---|---|---|
+| GD | `w -= lr * grad` | grad from all examples |
+| SGD | `w -= lr * grad` | grad from a random minibatch: noisy, cheap |
+| Adam | `w -= lr * m / (sqrt(v) + eps)` | `m` = running mean of grad (momentum), `v` = running mean of grad² (per-weight step size) |
+
+### Takeaways
+
+- Every optimiser, including SGD and Adam, is a variation on `w = w - lr * grad`.
+- Finite differences are how you test a gradient, whether you wrote it or a framework did.
+- Learning-rate problems, such as a loss that blows up or barely moves, make sense once you picture training as walking downhill: too big a step overshoots the valley, too small never reaches it.
