@@ -122,6 +122,12 @@ No calculus: evaluate `f` at two nearby points, divide rise by run. The derivati
 
 - `h` 10× smaller: forward error 10× smaller, central 100× smaller.
 - `h` too big: chord misses the curve. Too small: `f(x+h)` and `f(x)` share nearly every digit, subtraction leaves float noise. Use `~1e-5` with central.
+- `numerical_derivative` matches exact `x²`, `x³`, `sin`, `eˣ`, `ln x` to within `1e-8`.
+- `python3 gradients.py` saves `error_vs_h.png`, a log-log plot of error against `h`. It's a V shape:
+  - right arm, slope 2: truncation error `~h²` (the chord misses the curve)
+  - left arm, slope -1: rounding error `~ε/h` (`ε ≈ 1e-16`, float precision)
+  - the bottom is where they cross, around `h ≈ ε^(1/3) ≈ 1e-5`
+  - exception `x²`: central difference is exact for it (third derivative is 0), so there's no right arm and bigger `h` only helps
 - Too slow for training (2 loss evaluations per weight). Used to check analytic gradients, not replace them.
 
 Learned:
@@ -147,3 +153,16 @@ All three find `w = [2, -3], b = 0.5`. Only how `grad` is computed or scaled cha
 - Every optimiser, including SGD and Adam, is a variation on `w = w - lr * grad`.
 - Finite differences are how you test a gradient, whether you wrote it or a framework did.
 - Learning-rate problems, such as a loss that blows up or barely moves, make sense once you picture training as walking downhill: too big a step overshoots the valley, too small never reaches it.
+
+### Delivery time
+
+`delivery time = w × distance + b`, learned from 200 noisy points (truth: 3 min/km + 10 min, noise σ = 2).
+
+```
+descent: w 3.0180 b 9.8667
+lstsq:   w 3.0180 b 9.8667
+```
+
+- Gradient descent lands on the same answer as `np.linalg.lstsq`, which solves least squares in one shot. Descent is what you need when no closed form exists, like in a neural net.
+- Neither recovers exactly `3` and `10`: with noise, the best fit to the data isn't the truth.
+- Unscaled distance (up to 20 km) makes the loss bowl steep in `w` and flat in `b`. `lr` has to stay small (0.005) so `w` doesn't blow up, which makes `b` take 20000 steps. Scaling features fixes this.
