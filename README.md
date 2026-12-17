@@ -166,3 +166,20 @@ lstsq:   w 3.0180 b 9.8667
 - Gradient descent lands on the same answer as `np.linalg.lstsq`, which solves least squares in one shot. Descent is what you need when no closed form exists, like in a neural net.
 - Neither recovers exactly `3` and `10`: with noise, the best fit to the data isn't the truth.
 - Unscaled distance (up to 20 km) makes the loss bowl steep in `w` and flat in `b`. `lr` has to stay small (0.005) so `w` doesn't blow up, which makes `b` take 20000 steps. Scaling features fixes this.
+
+Standardisation, `z = (distance - mean) / std`, fixes the slow `b`:
+
+```
+standardised, 200 steps: w 3.0180 b 9.8667   (lr 0.1, matches lstsq)
+raw,          200 steps: w 3.4880 b 3.4262   (lr 0.005, b far off)
+```
+
+- Mean 0 and std 1 make the bowl round, so one `lr` suits every weight. 100× fewer steps.
+- Raw distance with `lr=0.1` explodes within 50 steps.
+- Convert back after training: `w = w_z / std`, `b = b_z - w_z * mean / std`.
+
+### Watch out for
+
+- If `h` is too large, the slope is wrong. If `h` is too small (below about `1e-8`), floating-point rounding swamps the answer.
+- A learning rate that is too high makes the loss explode. One that is too low makes training crawl.
+- Features on very different scales slow gradient descent down. Standardisation fixes this.

@@ -255,4 +255,21 @@ if __name__ == "__main__":
     assert abs(wd[0] - w_ls) < 1e-3 and abs(bd - b_ls) < 1e-2
     assert abs(w_ls - 3) < 0.2 and abs(b_ls - 10) < 1.5  # noise: close to truth, not exact
 
+    # --- standardisation: z = (dist - mean) / std  ->  mean 0, std 1 ---
+    # bowl becomes round, so one lr suits both w and b: big steps, few of them
+    mu, sd = dist.mean(), dist.std()
+    Z = ((dist - mu) / sd)[:, None]
+    wz, bz, lz = train(Z, time, lr=0.1, steps=200)
+    # undo the scaling: time = wz * (dist - mu)/sd + bz
+    w_back, b_back = wz[0] / sd, bz - wz[0] * mu / sd
+    w_raw200, b_raw200, _ = train(Xd, time, lr=0.005, steps=200)   # same budget, unscaled
+    print(f"standardised, 200 steps: w {w_back:.4f} b {b_back:.4f}")
+    print(f"raw,          200 steps: w {w_raw200[0]:.4f} b {b_raw200:.4f}")
+    assert abs(w_back - w_ls) < 1e-3 and abs(b_back - b_ls) < 1e-2   # 100x fewer steps
+    assert abs(b_raw200 - b_ls) > 1                                   # raw b still far off
+    # raw with lr=0.1 (fine for standardised) explodes: steep w direction overshoots
+    with np.errstate(over="ignore", invalid="ignore"):
+        w_boom, _, _ = train(Xd, time, lr=0.1, steps=50)
+    assert not np.isfinite(w_boom).all() or abs(w_boom[0]) > 1e6
+
     print("ok")
