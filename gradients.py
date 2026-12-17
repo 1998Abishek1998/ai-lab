@@ -272,4 +272,22 @@ if __name__ == "__main__":
         w_boom, _, _ = train(Xd, time, lr=0.1, steps=50)
     assert not np.isfinite(w_boom).all() or abs(w_boom[0]) > 1e6
 
+    # --- self-check answers ---
+    # Q1: (3.1^2 - 2.9^2) / 0.2 = (9.61 - 8.41) / 0.2 = 6. Exact even with big h:
+    #     x^2 has no third derivative, so central difference has no h^2 error term.
+    q1 = numerical_derivative(lambda x: x ** 2, 3, h=0.1)
+    print("--- self-check ---")
+    print("Q1:", q1, " error:", abs(q1 - 6))
+    assert abs(q1 - 6) < 1e-12           # only float rounding left
+    # Q2: step against the gradient. -6 -> w1 goes up, +4 -> w2 goes down,
+    #     w1 moves 1.5x as far (bigger slope = steeper = bigger step).
+    w_now, grad_now, lr = np.array([1.0, 1.0]), np.array([-6.0, 4.0]), 0.1
+    step = -lr * grad_now
+    assert step[0] > 0 and step[1] < 0 and np.isclose(step[0] / -step[1], 1.5)
+    # Q3: loss rising every step = overshooting the valley. Cut lr first (try 10x smaller).
+    #     Same loss (w-3)^2: lr 1.1 diverges, lr 0.11 converges.
+    blowup = descend(lambda w: numerical_derivative(loss, w), w=0.0, lr=1.1, steps=50)
+    fixed = descend(lambda w: numerical_derivative(loss, w), w=0.0, lr=0.11, steps=50)
+    assert abs(blowup - 3) > 1e3 and abs(fixed - 3) < 1e-3
+
     print("ok")
