@@ -87,6 +87,42 @@ def train(X, y, lr=0.1, steps=500):
 
 
 # ============================================================
+# Part 3: optimisers, all variations on w = w - lr * grad
+# ============================================================
+# GD    grad from all n examples. Exact downhill, slow per step on big data.
+# SGD   grad from a random minibatch. Noisy downhill, much cheaper per step.
+# Adam  same minibatch grad, but each weight gets its own step:
+#         m = running mean of grad      (momentum: keep rolling the same way)
+#         v = running mean of grad^2    (how big this weight's grads usually are)
+#         w = w - lr * m / (sqrt(v) + eps)
+#       Big noisy grads get smaller steps, small steady grads get bigger ones.
+
+def sgd(X, y, lr=0.1, steps=2000, batch=16, seed=0):
+    rng = np.random.default_rng(seed)
+    w, b = np.zeros(X.shape[1]), 0.0
+    for _ in range(steps):
+        i = rng.choice(len(y), batch, replace=False)
+        gw, gb = mse_grad(X[i], w, b, y[i])
+        w, b = w - lr * gw, b - lr * gb              # same update, smaller data
+    return w, b
+
+
+def adam(X, y, lr=0.01, steps=2000, batch=16, beta1=0.9, beta2=0.999, eps=1e-8, seed=0):
+    rng = np.random.default_rng(seed)
+    p = np.zeros(X.shape[1] + 1)                     # [w..., b] as one vector
+    m, v = np.zeros_like(p), np.zeros_like(p)
+    for t in range(1, steps + 1):
+        i = rng.choice(len(y), batch, replace=False)
+        gw, gb = mse_grad(X[i], p[:-1], p[-1], y[i])
+        g = np.append(gw, gb)
+        m = beta1 * m + (1 - beta1) * g
+        v = beta2 * v + (1 - beta2) * g ** 2
+        m_hat, v_hat = m / (1 - beta1 ** t), v / (1 - beta2 ** t)  # undo zero-start bias
+        p = p - lr * m_hat / (np.sqrt(v_hat) + eps)  # w = w - lr * (rescaled grad)
+    return p[:-1], p[-1]
+
+
+# ============================================================
 # Demo + checks
 # ============================================================
 
@@ -158,5 +194,11 @@ if __name__ == "__main__":
     print("loss: start", round(losses[0], 4), "-> end", f"{losses[-1]:.2e}")
     assert np.allclose(w, [2, -3], atol=1e-2) and abs(b - 0.5) < 1e-2
     assert all(a >= c for a, c in zip(losses, losses[1:]))  # never went uphill
+
+    # --- optimisers: same target, same update rule underneath ---
+    print("--- optimisers ---")
+    for name, (wo, bo) in {"GD": (w, b), "SGD": sgd(X, y), "Adam": adam(X, y)}.items():
+        print(f"{name:>4} w: {wo.round(3)} b: {bo:.3f} loss: {mse(X, wo, bo, y):.2e}")
+        assert np.allclose(wo, [2, -3], atol=0.05) and abs(bo - 0.5) < 0.05
 
     print("ok")
