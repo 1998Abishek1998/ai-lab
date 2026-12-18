@@ -8,6 +8,7 @@ pip install numpy
 python3 vectors.py
 python3 matrices.py
 python3 gradients.py
+python3 chain_rule.py
 ```
 
 ## vectors.py
@@ -189,3 +190,29 @@ raw,          200 steps: w 3.4880 b 3.4262   (lr 0.005, b far off)
 1. **Central difference, `h = 0.1`, `x²` at `x = 3`:** `(3.1² - 2.9²) / 0.2 = (9.61 - 8.41) / 0.2 = 6`. Exact apart from float rounding (`5e-15`). Central difference has no `h²` error for `x²` because its third derivative is 0, so even a big `h` works.
 2. **Gradient `(−6, 4)`:** step against it. `w1` goes up (slope negative, downhill is to the right), `w2` goes down. `w1` moves 1.5× as far, since its slope is steeper.
 3. **Loss grows every step:** lower the learning rate first, about 10× smaller. Rising loss means each step overshoots the valley. On `(w-3)²`, `lr=1.1` diverges and `lr=0.11` converges. If it still rises, check the gradient with finite differences (wrong sign?) and the feature scales.
+
+## chain_rule.py
+
+```
+d/dx f(g(x)) = f'(g(x)) · g'(x)
+```
+
+Slope of outer (measured at `g(x)`, not at `x`) times slope of inner.
+
+Learned:
+- **Nested functions multiply their slopes.** `(3x + 1)²` at `x = 1`: outer slope `2·4 = 8`, inner slope `3`, total `24`.
+- **Two classic mistakes:** forgetting `g'(x)` (gives 8), and measuring the outer slope at `x` instead of `g(x)` (gives 6).
+- **Longer chain, more factors:** one slope per function.
+- **Backprop is this rule run from the loss backward.** Forward pass remembers each input, backward pass multiplies slopes and reuses the shared ones.
+
+### Sigmoid neuron
+
+`x → z = w·x + b → a = σ(z) → L = (a − y)²`
+
+$$
+\frac{\partial L}{\partial w} = \underbrace{2(a-y)}_{\partial L/\partial a} \cdot \underbrace{a(1-a)}_{\partial a/\partial z} \cdot \underbrace{x}_{\partial z/\partial w}
+$$
+
+For `b` the last factor is `1` instead of `x`. At `x=2, w=0.5, b=-1, y=1`: `-1 · 0.25 · 2 = -0.5`.
+
+Three exercises in the file: replace `None`, run it, and it checks the answer numerically.
