@@ -108,8 +108,8 @@ def sigmoid_neuron_grad(w, b, x, y):
 # relative error = |hand - numerical| / max(|hand|, |numerical|)
 # Why relative: being off by 0.001 is fine for a gradient of 1000,
 # terrible for a gradient of 0.001. Dividing by size makes one threshold fit both.
-#   below ~1e-6   formula is right
-#   above ~1e-2   formula is wrong
+#   below 1e-7   excellent
+#   above 1e-4   almost always a bug
 
 def relative_error(a, b):
     return abs(a - b) / max(abs(a), abs(b), 1e-12)   # 1e-12: avoid 0/0
@@ -217,10 +217,10 @@ if __name__ == "__main__":
     print("--- gradient check ---")
     for name, h, n in zip(["dL/dw", "dL/db"], hand, num):
         print(f"{name} relative error {relative_error(h, n):.1e}")
-        assert relative_error(h, n) < 1e-6
+        assert relative_error(h, n) < 1e-7
     broken = hand[0] / x                             # forgot the last link, dz/dw = x
     print(f"dL/dw without x      {relative_error(broken, num[0]):.1e}  <- caught")
-    assert relative_error(broken, num[0]) > 1e-2
+    assert relative_error(broken, num[0]) > 1e-4
 
     # --- 200 steps using neuron_backward only, no numerical gradients ---
     w2, b2, losses = train_neuron(w, b, x, y)
