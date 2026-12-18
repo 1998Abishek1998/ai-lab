@@ -66,6 +66,35 @@ def neuron_grad(w, b, x, y):
 
 
 # ============================================================
+# Part 4: same neuron with a sigmoid
+# ============================================================
+#   x -> z = w*x + b -> a = sigmoid(z) -> L = (a - y)^2
+#
+#   dL/dw = 2(a - y) * a(1 - a) * x
+#           dL/da      da/dz      dz/dw
+#   dL/db = 2(a - y) * a(1 - a) * 1
+# Only the middle link differs from tanh: 1 - p^2 becomes a(1 - a).
+
+def sigmoid(z):
+    """Squash any number into (0, 1)."""
+    return 1 / (1 + math.exp(-z))
+
+
+def sigmoid_neuron_loss(w, b, x, y):
+    return (sigmoid(w * x + b) - y) ** 2
+
+
+def sigmoid_neuron_grad(w, b, x, y):
+    z = w * x + b                                    # forward: store z and a
+    a = sigmoid(z)
+    dL_da = 2 * (a - y)                              # backward: one slope per link
+    da_dz = a * (1 - a)
+    dz_dw, dz_db = x, 1
+    dL_dz = dL_da * da_dz                            # shared by w and b
+    return dL_dz * dz_dw, dL_dz * dz_db
+
+
+# ============================================================
 # Your turn: replace None with the derivative, then run the file
 # ============================================================
 
@@ -126,6 +155,16 @@ if __name__ == "__main__":
     assert all(abs(h - n) < 1e-6 for h, n in zip(hand, num))
     # one step against the gradient lowers the loss
     assert neuron_loss(w - 0.1 * hand[0], b - 0.1 * hand[1], x, y) < neuron_loss(w, b, x, y)
+
+    # --- sigmoid neuron: z = 0, a = 0.5, so dL/dw = -1 * 0.25 * 2 = -0.5 ---
+    w, b, x, y = 0.5, -1.0, 2.0, 1.0
+    hand = sigmoid_neuron_grad(w, b, x, y)
+    num = numerical_gradient(lambda v: sigmoid_neuron_loss(v[0], v[1], x, y), [w, b])
+    print("--- sigmoid neuron ---")
+    print(f"dL/dw: hand {hand[0]:.6f}  numerical {num[0]:.6f}")
+    print(f"dL/db: hand {hand[1]:.6f}  numerical {num[1]:.6f}")
+    assert hand == (-0.5, -0.25)
+    assert all(abs(h - n) < 1e-6 for h, n in zip(hand, num))
 
     # --- your turn ---
     print("--- exercises ---")

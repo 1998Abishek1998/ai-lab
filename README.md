@@ -205,4 +205,14 @@ Learned:
 - **Longer chain, more factors:** one slope per function.
 - **Backprop is this rule run from the loss backward.** Forward pass remembers each input, backward pass multiplies slopes and reuses the shared ones.
 
+### Sigmoid neuron
+
+`x → z = w·x + b → a = σ(z) → L = (a − y)²`
+
+$$
+\frac{\partial L}{\partial w} = \underbrace{2(a-y)}_{\partial L/\partial a} \cdot \underbrace{a(1-a)}_{\partial a/\partial z} \cdot \underbrace{x}_{\partial z/\partial w}
+$$
+
+For `b` the last factor is `1` instead of `x`. At `x=2, w=0.5, b=-1, y=1`: `-1 · 0.25 · 2 = -0.5`.
+
 Three exercises in the file: replace `None`, run it, and it checks the answer numerically.
