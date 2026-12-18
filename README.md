@@ -215,4 +215,29 @@ $$
 
 For `b` the last factor is `1` instead of `x`. At `x=2, w=0.5, b=-1, y=1`: `-1 · 0.25 · 2 = -0.5`.
 
+- `neuron_forward` computes the loss and stores `x, y, z, a`. `neuron_backward` turns those into `dL/dw, dL/db`.
+
+### Two links, three links
+
+| Function | Derivative |
+|---|---|
+| `sin(x²)` | `cos(x²) · 2x` |
+| `exp(sin(x²))` | `exp(sin(x²)) · cos(x²) · 2x` |
+
+One more link, one more factor. Both match the numerical derivative within `1e-6` at 13 points from -3 to 3.
+
+### Gradient check
+
+`relative error = |hand - numerical| / max(|hand|, |numerical|)`
+
+- Relative, because an error of 0.001 is fine on a gradient of 1000 and terrible on one of 0.001.
+- Below about `1e-6`: formula is right. Above about `1e-2`: it's wrong.
+- The sigmoid neuron scores `~1e-11`. Forget the `x` factor and it jumps to `0.5`.
+
+### Training on those gradients
+
+200 steps, `lr = 0.5`, one example (`x = 2, y = 1`): loss `0.25 -> 0.0005`, prediction `0.5 -> 0.977`.
+
+Progress slows near the end: both `2(a - y)` and `a(1 - a)` shrink as `a` approaches 1. Sigmoid never reaches exactly 1, so the loss never hits 0.
+
 Three exercises in the file: replace `None`, run it, and it checks the answer numerically.
