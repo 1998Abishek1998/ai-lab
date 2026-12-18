@@ -231,7 +231,7 @@ One more link, one more factor. Both match the numerical derivative within `1e-6
 `relative error = |hand - numerical| / max(|hand|, |numerical|)`
 
 - Relative, because an error of 0.001 is fine on a gradient of 1000 and terrible on one of 0.001.
-- Below about `1e-6`: formula is right. Above about `1e-2`: it's wrong.
+- Below `1e-7`: excellent. Above `1e-4`: almost always a bug.
 - The sigmoid neuron scores `~1e-11`. Forget the `x` factor and it jumps to `0.5`.
 
 ### Training on those gradients
@@ -239,5 +239,11 @@ One more link, one more factor. Both match the numerical derivative within `1e-6
 200 steps, `lr = 0.5`, one example (`x = 2, y = 1`): loss `0.25 -> 0.0005`, prediction `0.5 -> 0.977`.
 
 Progress slows near the end: both `2(a - y)` and `a(1 - a)` shrink as `a` approaches 1. Sigmoid never reaches exactly 1, so the loss never hits 0.
+
+### Takeaways
+
+- **Evaluate the outer derivative at the inner value:** `cos(x²)`, not `cos(x)`. At `x = 2` the slope of `sin(x²)` is `cos(4) · 4 = -2.61`; using `cos(2) · 4` gives `-1.66`.
+- **The backward pass needs values saved from the forward pass**, such as `a` and `x`. That is why frameworks keep a cache, and why training uses more memory than inference.
+- **Relative error below `1e-7` is excellent.** Above `1e-4` almost always means a bug.
 
 Three exercises in the file: replace `None`, run it, and it checks the answer numerically.
