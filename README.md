@@ -1,10 +1,13 @@
 # ai-lab
 
-Practising the linear algebra behind AI, first in plain Python, then in numpy.
+Practising the maths behind AI (linear algebra, gradients, the chain rule), in plain Python and numpy.
 Each file runs its own checks: `python3 <file>.py` prints `ok` when every assert passes.
 
 ```
-pip install numpy
+python3 -m venv .venv            # first time only
+source .venv/bin/activate
+pip install numpy matplotlib     # first time only
+
 python3 vectors.py
 python3 matrices.py
 python3 gradients.py
@@ -199,6 +202,15 @@ d/dx f(g(x)) = f'(g(x)) · g'(x)
 
 Slope of outer (measured at `g(x)`, not at `x`) times slope of inner.
 
+| Function | What it does |
+|---|---|
+| `chain_rule(df, g, dg, x)` | Slope of `f(g(x))`, two links |
+| `chain(layers, x)` | Any number of links: forward pass, then backward pass |
+| `neuron_grad(w, b, x, y)` | One tanh neuron, gradient by hand |
+| `neuron_forward`, `neuron_backward` | One sigmoid neuron, split into the two passes |
+| `relative_error(a, b)` | Gradient check score |
+| `train_neuron(w, b, x, y)` | Gradient descent using `neuron_backward` |
+
 Learned:
 - **Nested functions multiply their slopes.** `(3x + 1)²` at `x = 1`: outer slope `2·4 = 8`, inner slope `3`, total `24`.
 - **Two classic mistakes:** forgetting `g'(x)` (gives 8), and measuring the outer slope at `x` instead of `g(x)` (gives 6).
@@ -240,6 +252,10 @@ One more link, one more factor. Both match the numerical derivative within `1e-6
 
 Progress slows near the end: both `2(a - y)` and `a(1 - a)` shrink as `a` approaches 1. Sigmoid never reaches exactly 1, so the loss never hits 0.
 
+### Saturation
+
+With `z = 10`, `a ≈ 0.99995`. If the target is `y = 0` the prediction is badly wrong, yet `a(1 - a) ≈ 0.000045`, so with `x = 2` the gradient `dL/dw` is only about `0.00018`. One near-zero factor kills the whole product: the neuron is wrong and barely learns.
+
 ### Takeaways
 
 - **Evaluate the outer derivative at the inner value:** `cos(x²)`, not `cos(x)`. At `x = 2` the slope of `sin(x²)` is `cos(4) · 4 = -2.61`; using `cos(2) · 4` gives `-1.66`.
@@ -252,4 +268,10 @@ Progress slows near the end: both `2(a - y)` and `a(1 - a)` shrink as `a` approa
 2. **Largest value of `a(1 - a)`:** `0.25`, at `a = 0.5` (`z = 0`). Each sigmoid layer multiplies the gradient by at most 0.25, so ten layers leave at most `0.25¹⁰ ≈ 1e-6` from those factors. Unless large weights make up for it, early layers barely learn: the **vanishing gradient** problem. ReLU helps because its slope is 1 for positive inputs.
 3. **Why backward:** there is one loss and many weights. Starting at the loss, every weight's gradient comes out of one pass, because shared slopes are computed once and reused. Going from the weights forward would need a separate pass per weight.
 
-Three exercises in the file: replace `None`, run it, and it checks the answer numerically.
+### Exercises
+
+Replace `None` in the file and run it. Each answer is checked numerically.
+
+- [ ] `exercise_1`: `(5x - 2)³`
+- [ ] `exercise_2`: `e^(x²)`
+- [ ] `exercise_3`: `sin(x)²`
