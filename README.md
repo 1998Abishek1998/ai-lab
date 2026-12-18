@@ -246,4 +246,10 @@ Progress slows near the end: both `2(a - y)` and `a(1 - a)` shrink as `a` approa
 - **The backward pass needs values saved from the forward pass**, such as `a` and `x`. That is why frameworks keep a cache, and why training uses more memory than inference.
 - **Relative error below `1e-7` is excellent.** Above `1e-4` almost always means a bug.
 
+### Self-check
+
+1. **Derivative of `(3x + 1)⁵`:** `5(3x + 1)⁴ · 3 = 15(3x + 1)⁴`. At `x = 1`: `15 · 256 = 3840`.
+2. **Largest value of `a(1 - a)`:** `0.25`, at `a = 0.5` (`z = 0`). Each sigmoid layer multiplies the gradient by at most 0.25, so ten layers leave at most `0.25¹⁰ ≈ 1e-6` from those factors. Unless large weights make up for it, early layers barely learn: the **vanishing gradient** problem. ReLU helps because its slope is 1 for positive inputs.
+3. **Why backward:** there is one loss and many weights. Starting at the loss, every weight's gradient comes out of one pass, because shared slopes are computed once and reused. Going from the weights forward would need a separate pass per weight.
+
 Three exercises in the file: replace `None`, run it, and it checks the answer numerically.
