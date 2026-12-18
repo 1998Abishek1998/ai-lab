@@ -80,18 +80,49 @@ def sigmoid(z):
     return 1 / (1 + math.exp(-z))
 
 
-def sigmoid_neuron_loss(w, b, x, y):
-    return (sigmoid(w * x + b) - y) ** 2
-
-
-def sigmoid_neuron_grad(w, b, x, y):
-    z = w * x + b                                    # forward: store z and a
+def neuron_forward(w, b, x, y):
+    """Left to right. Returns the loss and the stored values backward needs."""
+    z = w * x + b
     a = sigmoid(z)
-    dL_da = 2 * (a - y)                              # backward: one slope per link
+    return (a - y) ** 2, (x, y, z, a)
+
+
+def neuron_backward(cache):
+    """Right to left, one slope per link. Returns dL/dw, dL/db."""
+    x, y, z, a = cache                               # z unused: sigmoid's slope only needs a
+    dL_da = 2 * (a - y)
     da_dz = a * (1 - a)
     dz_dw, dz_db = x, 1
     dL_dz = dL_da * da_dz                            # shared by w and b
     return dL_dz * dz_dw, dL_dz * dz_db
+
+
+def sigmoid_neuron_grad(w, b, x, y):
+    _, cache = neuron_forward(w, b, x, y)
+    return neuron_backward(cache)
+
+
+# ============================================================
+# Part 5: gradient check, then train
+# ============================================================
+# relative error = |hand - numerical| / max(|hand|, |numerical|)
+# Why relative: being off by 0.001 is fine for a gradient of 1000,
+# terrible for a gradient of 0.001. Dividing by size makes one threshold fit both.
+#   below ~1e-6   formula is right
+#   above ~1e-2   formula is wrong
+
+def relative_error(a, b):
+    return abs(a - b) / max(abs(a), abs(b), 1e-12)   # 1e-12: avoid 0/0
+
+
+def train_neuron(w, b, x, y, lr=0.5, steps=200):
+    losses = []
+    for _ in range(steps):
+        loss, cache = neuron_forward(w, b, x, y)
+        dw, db = neuron_backward(cache)
+        w, b = w - lr * dw, b - lr * db
+        losses.append(loss)
+    return w, b, losses
 
 
 # ============================================================
@@ -137,6 +168,22 @@ if __name__ == "__main__":
     print("outer slope at x:      ", df(x) * dg(x), "(should be 24)")
     assert df(g(x)) != 24 and df(x) * dg(x) != 24
 
+    # --- two links: sin(x^2)  ->  cos(x^2) * 2x, at 13 points ---
+    # --- three links: exp(sin(x^2))  ->  exp(sin(x^2)) * cos(x^2) * 2x ---
+    two = [(lambda x: x ** 2, lambda x: 2 * x), (math.sin, math.cos)]
+    three = two + [(math.exp, math.exp)]             # one more link, one more factor
+    points = [-3 + 0.5 * i for i in range(13)]       # -3, -2.5, ..., 3
+    print("--- sin(x^2) and exp(sin(x^2)), chain rule vs numerical ---")
+    print(f"{'x':>5} {'sin(x^2)':>10} {'error':>8} {'exp(sin)':>10} {'error':>8}")
+    for x in points:
+        d2, d3 = chain(two, x)[1], chain(three, x)[1]
+        assert math.isclose(d2, math.cos(x ** 2) * 2 * x)
+        assert math.isclose(d3, math.exp(math.sin(x ** 2)) * math.cos(x ** 2) * 2 * x)
+        e2 = abs(d2 - numerical_derivative(lambda x: math.sin(x ** 2), x))
+        e3 = abs(d3 - numerical_derivative(lambda x: math.exp(math.sin(x ** 2)), x))
+        print(f"{x:>5.1f} {d2:>10.5f} {e2:>8.0e} {d3:>10.5f} {e3:>8.0e}")
+        assert e2 < 1e-6 and e3 < 1e-6
+
     # --- three functions: sin(e^(2x)) ---
     layers = [(lambda x: 2 * x, lambda x: 2), (math.exp, math.exp), (math.sin, math.cos)]
     out, grad = chain(layers, 0.3)
@@ -159,12 +206,31 @@ if __name__ == "__main__":
     # --- sigmoid neuron: z = 0, a = 0.5, so dL/dw = -1 * 0.25 * 2 = -0.5 ---
     w, b, x, y = 0.5, -1.0, 2.0, 1.0
     hand = sigmoid_neuron_grad(w, b, x, y)
-    num = numerical_gradient(lambda v: sigmoid_neuron_loss(v[0], v[1], x, y), [w, b])
+    num = numerical_gradient(lambda v: neuron_forward(v[0], v[1], x, y)[0], [w, b])
     print("--- sigmoid neuron ---")
     print(f"dL/dw: hand {hand[0]:.6f}  numerical {num[0]:.6f}")
     print(f"dL/db: hand {hand[1]:.6f}  numerical {num[1]:.6f}")
     assert hand == (-0.5, -0.25)
     assert all(abs(h - n) < 1e-6 for h, n in zip(hand, num))
+
+    # --- gradient check: relative error, right formula vs broken one ---
+    print("--- gradient check ---")
+    for name, h, n in zip(["dL/dw", "dL/db"], hand, num):
+        print(f"{name} relative error {relative_error(h, n):.1e}")
+        assert relative_error(h, n) < 1e-6
+    broken = hand[0] / x                             # forgot the last link, dz/dw = x
+    print(f"dL/dw without x      {relative_error(broken, num[0]):.1e}  <- caught")
+    assert relative_error(broken, num[0]) > 1e-2
+
+    # --- 200 steps using neuron_backward only, no numerical gradients ---
+    w2, b2, losses = train_neuron(w, b, x, y)
+    final, (_, _, _, a) = neuron_forward(w2, b2, x, y)
+    print("--- training, target y = 1 ---")
+    for step in [0, 10, 50, 100, 199]:
+        print(f"step {step:>3}  loss {losses[step]:.6f}")
+    print(f"w {w:.3f} -> {w2:.3f}  b {b:.3f} -> {b2:.3f}  a 0.500 -> {a:.3f}  loss {final:.6f}")
+    assert all(p > q for p, q in zip(losses, losses[1:]))  # every step went downhill
+    assert a > 0.95
 
     # --- your turn ---
     print("--- exercises ---")
