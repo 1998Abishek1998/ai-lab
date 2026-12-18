@@ -232,6 +232,20 @@ if __name__ == "__main__":
     assert all(p > q for p, q in zip(losses, losses[1:]))  # every step went downhill
     assert a > 0.95
 
+    # --- self-check answers ---
+    print("--- self-check ---")
+    # Q1: outer u^5 -> 5u^4, inner 3x + 1 -> 3. Product: 15(3x + 1)^4
+    q1 = 15 * (3 * 1 + 1) ** 4
+    num = numerical_derivative(lambda x: (3 * x + 1) ** 5, 1)
+    print(f"Q1: at x = 1, chain {q1}  numerical {num:.4f}")
+    assert relative_error(q1, num) < 1e-7
+    # Q2: a(1 - a) peaks at a = 0.5, where z = 0. Ten sigmoids: at most 0.25^10.
+    slopes = [sigmoid(z / 10) * (1 - sigmoid(z / 10)) for z in range(-100, 101)]
+    print(f"Q2: max slope {max(slopes)}, ten layers at best {max(slopes) ** 10:.1e}")
+    assert max(slopes) == 0.25 and slopes.index(0.25) == 100   # index 100 is z = 0
+    # Q3: one loss, many weights. Backward: one pass gives every gradient,
+    #     because shared slopes (dL_dz) are computed once and reused.
+
     # --- your turn ---
     print("--- exercises ---")
     exercises = [
