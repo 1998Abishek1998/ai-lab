@@ -1,7 +1,9 @@
 # ai-lab
 
-Practising the maths behind AI (linear algebra, gradients, the chain rule), in plain Python and numpy.
+Practising the maths behind AI (linear algebra, gradients, the chain rule, statistics), in plain Python and numpy.
 Each file runs its own checks: `python3 <file>.py` prints `ok` when every assert passes.
+
+Definitions with small examples: [theories/glossary.md](theories/glossary.md).
 
 ```
 python3 -m venv .venv            # first time only
@@ -12,6 +14,8 @@ python3 vectors.py
 python3 matrices.py
 python3 gradients.py
 python3 chain_rule.py
+python3 distributions.py
+python3 delivery_times.py
 ```
 
 ## vectors.py
@@ -275,3 +279,84 @@ Replace `None` in the file and run it. Each answer is checked numerically.
 - [ ] `exercise_1`: `(5x - 2)³`
 - [ ] `exercise_2`: `e^(x²)`
 - [ ] `exercise_3`: `sin(x)²`
+
+## distributions.py
+
+Mean, variance and common distributions from scratch, using only the standard library.
+
+| Function | Formula | Meaning |
+|---|---|---|
+| `mean(xs)` | `sum(x_i) / n` | Balance point of the data |
+| `variance(xs)` | `sum((x_i - mean)²) / n` | Average squared distance from the mean |
+| `variance(xs, sample=True)` | `sum((x_i - mean)²) / (n - 1)` | Estimate of the population's variance from a sample |
+| `std(xs)` | `sqrt(variance)` | Spread, in the data's own units |
+| `uniform_die(n)` | each face 1/6 | mean 3.5, variance 2.917 |
+| `bernoulli(p, n)` | 1 with probability `p`, else 0 | mean `p`, variance `p(1 - p)` |
+| `normal(mu, sigma, n)` | bell curve | centre `mu`, width `sigma` |
+| `within(xs, mu, sigma, k)` | share with `\|x - mu\| <= k * sigma` | Checks the 68-95-99.7 rule |
+| `histogram(xs, lo, hi)` | count per bin | Text chart of the shape |
+
+Learned:
+- **Mean alone hides spread.** `5, 5, 5` and `0, 5, 10` have the same mean.
+- **Why square:** raw distances from the mean always add up to 0.
+- **`n` or `n - 1`:** `2, 4, 4, 4, 5, 5, 7, 9` has variance 4 as a population and 4.57 as a sample.
+- **Normal:** about 68% of values lie within 1σ, 95% within 2σ, 99.7% within 3σ.
+
+## delivery_times.py
+
+**Data is noisy, so a model predicts a typical value, and the loss decides which one.**
+
+| Function | What it does |
+|---|---|
+| `simulate_delivery_times(n, rng)` | `normal(30, 5)` plus an exponential delay (average 20 min) on about 10% of trips. True mean 32 |
+| `running_mean(xs)` | Mean of the first 1, 2, 3, ... values |
+| `constant_guess_losses(xs, guesses)` | MSE and MAE for every constant guess |
+
+It saves `delivery_times.png`: a histogram against a normal curve, the running mean, and the loss of each guess.
+
+### Typical values
+
+10,000 simulated trips, in minutes:
+
+```
+mean 31.90  median 30.58  std 9.67  p90 38.57
+```
+
+- **Right-skewed:** a few very late trips pull the mean above the median.
+- A normal curve with the same mean and std fits badly: too wide in the middle, and it misses the long right tail.
+
+### The loss picks the typical value
+
+| Loss | Best constant guess | Found by search |
+|---|---|---|
+| MSE | mean | 31.90 |
+| MAE | median | 30.60 |
+
+Use MAE when rare huge delays should pull predictions around less.
+
+### Averages settle down
+
+`SE = s / sqrt(n)`: the standard error of the mean shrinks as `n` grows. Half the error needs 4 times the data.
+
+### Standardised training
+
+`time = w * distance + b` on 200 noisy points, using `train` from `gradients.py`:
+
+```
+least squares      w 3.0039  b 10.0518
+raw, 5000 steps    w 3.0039  b 10.0517   (lr 0.005)
+raw, 100 steps     w 3.5901  b 2.2323    (lr 0.005, b far off)
+standardised, 100  w 3.0039  b 10.0518   (lr 0.1)
+```
+
+### Watch out for
+
+- NumPy's `std()` and `var()` divide by `n`. Pass `ddof=1` for a sample estimate. pandas divides by `n - 1` by default.
+- For skewed data, report the median and p90. The mean alone hides the slow tail.
+- Compute the standardisation mean and std on training data only, then reuse them on validation and test data. This file has no test split yet.
+
+### Self-check
+
+1. **Mean 55, median 47:** skewed right. A few very late deliveries pull the mean up.
+2. **Rare huge delays should matter less:** train with MAE. A 60-minute miss costs 144 times a 5-minute miss under MSE, but only 12 times under MAE.
+3. **Standard error 2 with 400 samples, want 1:** 1600 samples, since error shrinks with `sqrt(n)`.

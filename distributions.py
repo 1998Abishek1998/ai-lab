@@ -105,3 +105,5 @@ if __name__ == "__main__":
         print(f"within {k} sigma: expect {expected}, got {got:.3f}")
         assert abs(got - expected) < 0.01
     histogram(scores, 40, 100)
+
+    print("ok")
