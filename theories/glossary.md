@@ -8,7 +8,7 @@ Every term used in the Python files: what it means, then a small example you can
 4. [Training a model](#4-training-a-model) (`gradients.py`)
 5. [Chain rule and backprop](#5-chain-rule-and-backprop) (`chain_rule.py`)
 6. [Mean, variance, distributions](#6-mean-variance-distributions) (`distributions.py`)
-7. [Typical values and losses](#7-typical-values-and-losses) (not in code yet)
+7. [Typical values and losses](#7-typical-values-and-losses) (`delivery_times.py`)
 
 ## 1. Vectors
 
@@ -162,6 +162,13 @@ Every term used in the Python files: what it means, then a small example you can
 **Standardisation**: rescaling a feature to mean 0 and standard deviation 1, so that one learning rate suits every weight. The result is called a **z-score**.
 - Formula: `z = (x - mean) / std`
 - Example: with mean 5 and std 2, the value 9 becomes `(9 - 5) / 2 = 2`, or 2 standard deviations above the mean.
+- With the sample std `s ≈ 2.138` instead, `z ≈ 1.87`. Either works for scaling, as long as you use the same one everywhere.
+
+**Training, validation and test sets**: separate parts of the data. Train on the first, choose settings with the second, and measure the final result once on the third.
+- Example: 200 deliveries split into 140, 30 and 30.
+
+**Data leakage**: information from validation or test data getting into training, which makes the score look better than it really is. To avoid it when standardising, compute the mean and std on training data only, then reuse them.
+- Example: training distances `2, 4, 6` have mean 4 and std 1.633, so a 10 km test trip becomes `(10 - 4) / 1.633 ≈ 3.67`.
 
 ## 5. Chain rule and backprop
 
@@ -220,6 +227,16 @@ The examples use `2, 4, 4, 4, 5, 5, 7, 9`.
 **Population and sample**: a population is everything you care about, and a sample is the part you measured. To estimate the population's variance from a sample, divide by `n - 1` (`sample=True`).
 - Example: treated as a sample, the variance is `32 / 7 ≈ 4.57`.
 
+**ddof**: the number subtracted from `n` when dividing. NumPy's `std()` and `var()` use `ddof=0` by default, and pandas uses `ddof=1`.
+- Example: `np.std(data)` is 2.0 and `np.std(data, ddof=1)` is about 2.138.
+
+**Standard error**: how much an average would typically vary if you collected a new sample. It shrinks as `n` grows, while the standard deviation does not.
+- Formula: `SE = s / sqrt(n)`
+- Example: with `s = 40`, 400 samples give `40 / 20 = 2` and 1600 samples give `40 / 40 = 1`. Half the error needs 4 times the data.
+
+**Running mean** (`running_mean`): the average of the first 1, 2, 3, ... values. It settles towards the true mean as `n` grows, which is called the law of large numbers.
+- Example: `2, 4, 9` gives `2, 3, 5`.
+
 **Outlier**: a value far from the rest.
 - Example: in `10, 12, 11, 90`, the outlier is 90.
 
@@ -234,6 +251,12 @@ The examples use `2, 4, 4, 4, 5, 5, 7, 9`.
 
 **Normal distribution** (`normal`): the bell curve. Most values are near the mean and few are far away. It is fully described by its mean `μ` and standard deviation `σ`.
 - Example: test scores with `μ = 70` and `σ = 10`.
+
+**Exponential distribution**: values from 0 upwards, where small ones are common and large ones are rare. Often used for waiting times and delays.
+- Example: `simulate_delivery_times` adds a delay averaging 20 minutes to about 10% of trips.
+
+**Skew**: when one tail is longer than the other. Right-skewed data has a long tail of high values, which usually pulls the mean above the median.
+- Example: delivery times with mean 55 and median 47 are probably right-skewed, because of a few very late trips.
 
 **68-95-99.7 rule** (`within`): in a normal distribution, about 68% of values lie within 1σ of the mean, 95% within 2σ and 99.7% within 3σ.
 - Example: about 95% of those test scores are between 50 and 90.
@@ -253,12 +276,16 @@ The examples use delivery times `10, 12, 13, 14, 15, 16, 17, 18, 20, 25, 60`.
 
 **90th percentile, p90**: the value that about 90% of cases are at or below.
 - Example: `0.9 * 11 = 9.9`, rounded up to the 10th value, is 25. Some tools interpolate and give a slightly different answer.
+- For skewed data, report the median and p90. The mean alone hides the slow tail.
 
-**Squared loss**: `(actual - guess)²`. Big misses cost far more than small ones. The best single guess is the **mean**.
+**Constant guess** (`constant_guess_losses`): using one number as the prediction for every case. Trying many guesses shows which typical value each loss prefers.
+- Example: in `delivery_times.py`, MSE is lowest at the mean (31.9) and MAE at the median (30.6).
+
+**Squared loss**: `(actual - guess)²`. Big misses cost far more than small ones. Its average is MSE. The best single guess is the **mean**.
 - Example: a miss of 2 costs 4, and a miss of 10 costs 100. The best guess is 20.
 
-**Absolute loss**: `|actual - guess|`. Cost grows in step with the miss. The best single guess is the **median**.
+**Absolute loss**: `|actual - guess|`. Cost grows in step with the miss. Its average is MAE, mean absolute error. Rare huge values pull it around less than MSE. The best single guess is the **median**.
 - Example: a miss of 2 costs 2, and a miss of 10 costs 10. The best guess is 16.
 
-**Pinball loss**: charges different amounts for guessing too low and too high. With `q = 0.9`, the best single guess is the **p90**.
+**Pinball loss** (not in code yet): charges different amounts for guessing too low and too high. With `q = 0.9`, the best single guess is the **p90**.
 - Example: guessing 10 too low costs `0.9 * 10 = 9`, and 10 too high costs `0.1 * 10 = 1`. The best guess is 25.
