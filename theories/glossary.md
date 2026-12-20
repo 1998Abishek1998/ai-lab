@@ -9,6 +9,7 @@ Every term used in the Python files: what it means, then a small example you can
 5. [Chain rule and backprop](#5-chain-rule-and-backprop) (`chain_rule.py`)
 6. [Mean, variance, distributions](#6-mean-variance-distributions) (`distributions.py`)
 7. [Typical values and losses](#7-typical-values-and-losses) (`delivery_times.py`)
+8. [Exponentials, logs and softmax](#8-exponentials-logs-and-softmax) (`softmax.py`)
 
 ## 1. Vectors
 
@@ -289,3 +290,58 @@ The examples use delivery times `10, 12, 13, 14, 15, 16, 17, 18, 20, 25, 60`.
 
 **Pinball loss** (not in code yet): charges different amounts for guessing too low and too high. With `q = 0.9`, the best single guess is the **p90**.
 - Example: guessing 10 too low costs `0.9 * 10 = 9`, and 10 too high costs `0.1 * 10 = 1`. The best guess is 25.
+
+## 8. Exponentials, logs and softmax
+
+The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
+
+**Exponential**: `e^x`, where `e ≈ 2.718`. It turns any number into a positive one and keeps the order.
+- Example: `e^(-2) ≈ 0.135`, `e^0 = 1`, `e^2 ≈ 7.389`
+
+**Logarithm, log**: undoes the exponential, so `log(e^x) = x`. It only accepts positive numbers, and it turns products into sums.
+- Formula: `log(a * b) = log(a) + log(b)`
+- Example: `log(1) = 0` and `log(0.01) ≈ -4.605`
+
+**Log-probability** (`sequence_log_prob`): the log of a probability. It is 0 for a certain event and negative otherwise, so closer to 0 is more likely. Add log-probabilities instead of multiplying probabilities.
+- Example: two tokens with probability 0.01 each give `-4.605 + -4.605 = -9.21`, the log of 0.0001.
+
+**Underflow**: a number too close to 0 for a float, so it becomes 0.0.
+- Example: 1,000 probabilities of 0.01 multiply to `0.0`, while their logs add up to `-4605.17`.
+
+**Overflow**: a number too large for a float, so numpy gives `inf`.
+- Example: `np.exp(1000)` is `inf`.
+
+**nan**: "not a number", the result of an undefined calculation.
+- Example: `inf / inf` and `0 / 0` in numpy. `naive_softmax([1000, 999, 998])` gives all `nan`.
+
+**Logit**: a raw score from a model, before softmax. It can be any number, and only the gaps between logits matter to softmax.
+- Example: `[2.0, 1.0, 0.1]` and `[102.0, 101.0, 100.1]` give the same probabilities.
+
+**Softmax** (`softmax`): turns logits into probabilities that are positive and add up to 1.
+- Formula: `softmax(z)_i = e^(z_i) / sum(e^(z_j))`
+- Example: `7.389 / (7.389 + 2.718 + 1.105) = 0.659` for cat. All three are `[0.659, 0.242, 0.099]`.
+
+**Stable softmax**: subtract the largest logit, `m`, before exponentiating. The answer is the same, but nothing overflows.
+- Formula: `e^(z_i - m) / sum(e^(z_j - m))`
+- Example: `[1000, 999, 998]` becomes `[0, -1, -2]`, giving `[0.665, 0.245, 0.090]`.
+
+**Temperature**: a number that divides the logits before softmax. Below 1 sharpens the probabilities, above 1 flattens them, and the ranking stays the same.
+- Example: cat has probability 0.659 at `T = 1`, 0.864 at `T = 0.5` and 0.502 at `T = 2`.
+
+**Batch axis**: the direction softmax adds along. With one example per row, use `axis=-1` so that each row adds up to 1.
+- Example: a batch of shape `(2, 3)` is 2 examples with 3 logits each.
+
+**Log-softmax** (`log_softmax`): the log of softmax, computed straight from the logits. This avoids `log(0)` when a probability rounds to 0.
+- Formula: `(z_i - m) - log(sum(e^(z_j - m)))`
+- Example: `[1000, 0]` gives `[0, -1000]`, while `log(softmax(z))` gives `[0, -inf]`.
+
+**Cross-entropy** (`cross_entropy`): the classification loss, minus the log-probability of the correct answer `y`. Confident wrong answers cost a lot.
+- Formula: `L = -log softmax(z)_y`
+- Example: `-log(0.659) = 0.417` if cat is correct, and 2.317 if car is correct.
+
+**One-hot vector**: 1 at the correct answer and 0 everywhere else.
+- Example: car is the third word, so it is `[0, 0, 1]`.
+
+**Cross-entropy gradient** (`cross_entropy_grad`): the slope of the loss for each logit, which is predicted minus actual. It always adds up to 0.
+- Formula: `dL/dz = softmax(z) - onehot(y)`
+- Example: if car is correct, `[0.659, 0.242, 0.099] - [0, 0, 1] = [0.659, 0.242, -0.901]`
