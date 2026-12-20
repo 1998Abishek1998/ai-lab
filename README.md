@@ -1,6 +1,6 @@
 # ai-lab
 
-Practising the maths behind AI (linear algebra, gradients, the chain rule, statistics), in plain Python and numpy.
+Practising the maths behind AI (linear algebra, gradients, the chain rule, statistics, softmax), in plain Python and numpy.
 Each file runs its own checks: `python3 <file>.py` prints `ok` when every assert passes.
 
 Definitions with small examples: [theories/glossary.md](theories/glossary.md).
@@ -16,6 +16,7 @@ python3 gradients.py
 python3 chain_rule.py
 python3 distributions.py
 python3 delivery_times.py
+python3 softmax.py
 ```
 
 ## vectors.py
@@ -360,3 +361,70 @@ standardised, 100  w 3.0039  b 10.0518   (lr 0.1)
 1. **Mean 55, median 47:** skewed right. A few very late deliveries pull the mean up.
 2. **Rare huge delays should matter less:** train with MAE. A 60-minute miss costs 144 times a 5-minute miss under MSE, but only 12 times under MAE.
 3. **Standard error 2 with 400 samples, want 1:** 1600 samples, since error shrinks with `sqrt(n)`.
+
+## softmax.py
+
+**Softmax turns raw scores (logits) into probabilities. Logs keep the arithmetic from underflowing.**
+
+| Function | Formula | Meaning |
+|---|---|---|
+| `sequence_log_prob(probs)` | `sum(log(p_i))` | Log-probability of a whole sequence, closer to 0 is more likely |
+| `naive_softmax(z)` | `e^z_i / sum(e^z_j)` | Straight from the formula, breaks on large logits |
+| `softmax(z, axis=-1, temperature=1.0)` | `e^(z_i - m) / sum(e^(z_j - m))`, `m = max(z)` | Stable version, also handles batches |
+| `log_softmax(z, axis=-1)` | `(z_i - m) - log(sum(e^(z_j - m)))` | Log-probabilities without ever taking `log(0)` |
+| `cross_entropy(logits, target)` | `-log_softmax(z)[y]` | Loss for one example, `y` is the index of the correct answer |
+| `cross_entropy_grad(logits, target)` | `softmax(z) - onehot(y)` | Slope of the loss for each logit: predicted minus actual |
+
+### Logs stop underflow
+
+`log(a * b) = log(a) + log(b)`. For 1,000 probabilities of 0.01:
+
+```
+product  0.0         (true value 1e-2000, too small for a float)
+log sum  -4605.17
+```
+
+### Naive or stable
+
+| Logits | Naive | Stable | Why naive breaks |
+|---|---|---|---|
+| `[1000, 999, 998]` | all `nan` | `[0.665, 0.245, 0.090]` | Overflow, `inf / inf` |
+| `[-1000, -1001, -1002]` | all `nan` | `[0.665, 0.245, 0.090]` | Underflow, `0 / 0` |
+| `[1000, 0, -1000]` | `[nan, 0, 0]` | `[1, 0, 0]` | `inf / inf` for the first |
+
+- **Only gaps between logits matter.** Subtracting `m` multiplies top and bottom by the same `e^(-m)`, so it cancels.
+- **Why the max:** every exponent is then at most 0, so nothing overflows, and the largest term is exactly 1, so the total is never 0.
+
+### Temperature
+
+Divide the logits by `T` before softmax. Next word after "The cat sat on the ...":
+
+| Word | Logit | T=0.3 | T=1.0 | T=3.0 |
+|---|---|---|---|---|
+| mat | 3.0 | 0.959 | 0.591 | 0.331 |
+| sofa | 2.0 | 0.034 | 0.217 | 0.237 |
+| floor | 1.5 | 0.006 | 0.132 | 0.201 |
+| roof | 0.5 | 0.000 | 0.049 | 0.144 |
+| moon | -1.0 | 0.000 | 0.011 | 0.087 |
+
+Low `T` sharpens, high `T` flattens. The ranking never changes.
+
+### Cross-entropy and its gradient
+
+Logits `[2.0, 1.0, 0.1]` for cat, dog, car give probabilities `[0.659, 0.242, 0.099]`:
+
+| Correct answer | Loss | Gradient |
+|---|---|---|
+| cat | 0.417 | `[-0.341, 0.242, 0.099]` |
+| dog | 1.417 | `[0.659, -0.758, 0.099]` |
+| car | 2.317 | `[0.659, 0.242, -0.901]` |
+
+- The less probability the correct answer got, the larger the loss.
+- The gradient always sums to 0 and shrinks as the prediction improves.
+- It matches `numerical_gradient` from `gradients.py`. With car correct, one step at lr 0.5 cuts the loss from 2.317 to 1.696.
+
+### Watch out for
+
+- Don't compute `log(softmax(z))`. A tiny probability can round to 0, and `log(0)` is `-inf`. Use `log_softmax`.
+- For a batch with one example per row, use `axis=-1` and `keepdims=True`, so each row uses its own max and sum.
+- PyTorch's `cross_entropy` expects raw logits. Applying softmax first is a common bug.
