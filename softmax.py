@@ -22,7 +22,7 @@ def sequence_log_prob(probs):
 # ============================================================
 # Part 2: softmax, raw scores (logits) to probabilities
 # ============================================================
-#   softmax(x)_i = e^(x_i) / sum_j e^(x_j)
+#   softmax(z)_i = e^(z_i) / sum_j e^(z_j)
 #
 #   e^x         makes every score positive and keeps the order
 #   / total     makes them add up to 1
@@ -31,38 +31,42 @@ def sequence_log_prob(probs):
 # them changes nothing. So subtract the max first. The largest exponent is
 # then e^0 = 1, which can't overflow.
 
-def naive_softmax(x):
-    """Straight from the formula. Breaks on large logits: inf / inf = nan."""
-    e = np.exp(x)
+def naive_softmax(z):
+    """Straight from the formula. nan when e^z overflows (inf / inf) or
+    when every e^z underflows (0 / 0)."""
+    e = np.exp(z)
     return e / e.sum()
 
 
-def softmax(x, temperature=1.0):
-    """Stable softmax of a 1-D array. Low temperature = sharper, high = flatter."""
+def softmax(z, axis=-1, temperature=1.0):
+    """Stable softmax along one axis. For a batch with one example per row,
+    the default axis=-1 makes each row sum to 1.
+    Low temperature = sharper, high = flatter."""
     if temperature <= 0:
         raise ValueError("temperature must be positive")
-    x = np.asarray(x, dtype=float) / temperature
-    e = np.exp(x - x.max())
-    return e / e.sum()
+    z = np.asarray(z, dtype=float) / temperature
+    # keepdims: max and sum keep shape (rows, 1), so they broadcast per row
+    e = np.exp(z - z.max(axis=axis, keepdims=True))
+    return e / e.sum(axis=axis, keepdims=True)
 
 
 # ============================================================
 # Part 3: cross-entropy loss, straight from logits
 # ============================================================
-#   log softmax(x)_i = x_i - log(sum_j e^(x_j))
+#   log softmax(z)_i = z_i - log(sum_j e^(z_j))
 #   loss = -log(probability of the correct answer)
 #
-# Don't compute log(softmax(x)): a tiny probability can round to 0, and
+# Don't compute log(softmax(z)): a tiny probability can round to 0, and
 # log(0) = -inf. Simplify on paper first, then compute.
 
-def log_softmax(x):
-    x = np.asarray(x, dtype=float)
-    x = x - x.max()
-    return x - np.log(np.exp(x).sum())
+def log_softmax(z, axis=-1):
+    z = np.asarray(z, dtype=float)
+    z = z - z.max(axis=axis, keepdims=True)
+    return z - np.log(np.exp(z).sum(axis=axis, keepdims=True))
 
 
 def cross_entropy(logits, target):
-    """target = index of the correct answer."""
+    """Loss for one example. target = index of the correct answer."""
     return -log_softmax(logits)[target]
 
 
@@ -83,12 +87,12 @@ def cross_entropy_grad(logits, target):
 # ============================================================
 
 if __name__ == "__main__":
-    # Part 1: 200 tokens, probability 0.01 each
-    probs = [0.01] * 200
+    # Part 1: 1,000 tokens, probability 0.01 each
+    probs = [0.01] * 1000
     print("product:", math.prod(probs))
     print("log sum:", round(sequence_log_prob(probs), 2))
-    assert math.prod(probs) == 0.0  # underflow: true value is 1e-400
-    assert math.isclose(sequence_log_prob(probs), 200 * math.log(0.01))
+    assert math.prod(probs) == 0.0  # underflow: true value is 1e-2000
+    assert math.isclose(sequence_log_prob(probs), 1000 * math.log(0.01))
 
     # Part 2: three words
     words = ["cat", "dog", "car"]
@@ -102,25 +106,44 @@ if __name__ == "__main__":
     assert np.allclose(p, naive_softmax(logits))
     assert np.allclose(p, softmax(logits + 100))  # only gaps matter
 
-    big = np.array([1000.0, 999.0, 998.0])
-    with np.errstate(over="ignore", invalid="ignore"):  # overflow is the point here
-        broken = naive_softmax(big)
-    print("\nbig logits, naive: ", broken)
-    print("big logits, stable:", softmax(big).round(3))
-    assert np.isnan(broken).all()
-    assert np.allclose(softmax(big), softmax([2, 1, 0]))
-
     print()
-    for t in (0.5, 1.0, 2.0):
-        print(f"temperature {t}: {softmax(logits, t).round(3)}")
-    assert softmax(logits, 0.5)[0] > p[0] > softmax(logits, 2.0)[0]
+    for z in ([1000.0, 999.0, 998.0],      # overflow: inf / inf
+              [-1000.0, -1001.0, -1002.0],  # underflow: 0 / 0
+              [1000.0, 0.0, -1000.0]):      # both at once
+        with np.errstate(over="ignore", invalid="ignore"):  # breaking is the point here
+            broken = naive_softmax(z)
+        print(f"{z}: naive {broken}, stable {softmax(z).round(3)}")
+        assert np.isnan(broken).any()
+        assert np.isfinite(softmax(z)).all()
+    assert np.allclose(softmax([1000, 999, 998]), softmax([2, 1, 0]))
+    assert np.allclose(softmax([-1000, -1001, -1002]), softmax([2, 1, 0]))
+
+    # batch: each row is its own example
+    batch = np.array([[2.0, 1.0, 0.1], [1000.0, 999.0, 998.0]])
+    print("\nbatch, one example per row:")
+    print(softmax(batch).round(3))
+    assert np.allclose(softmax(batch), [softmax(row) for row in batch])
+    assert np.allclose(softmax(batch.T, axis=0), softmax(batch).T)
+    assert np.allclose(log_softmax(batch), np.log(softmax(batch)))
+
+    # temperature: "The cat sat on the ..."
+    next_words = ["mat", "sofa", "floor", "roof", "moon"]
+    next_logits = [3.0, 2.0, 1.5, 0.5, -1.0]
+    temperatures = (0.3, 1.0, 3.0)
+    columns = [softmax(next_logits, temperature=t) for t in temperatures]
+    print("\nword   logit" + "".join(f"   T={t:.1f}" for t in temperatures))
+    for i, (word, logit) in enumerate(zip(next_words, next_logits)):
+        print(f"{word:5}  {logit:5.1f}" + "".join(f"  {c[i]:6.3f}" for c in columns))
+    cold, normal, hot = columns
+    assert cold[0] > normal[0] > hot[0]     # top word: sharper when cold
+    assert cold[-1] < normal[-1] < hot[-1]  # last word: gains when hot
 
     # Part 3: the loss is large when the correct answer got a low probability
     print()
     for i, word in enumerate(words):
         print(f"loss if {word} is correct: {cross_entropy(logits, i):.3f}")
         assert np.isclose(cross_entropy(logits, i), -np.log(p[i]))
-    # log(softmax(x)) would be -inf here
+    # log(softmax(z)) would be -inf here
     assert np.isclose(cross_entropy([1000.0, 0.0], 1), 1000)
 
     # gradient: formula must match finite differences
