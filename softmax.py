@@ -2,6 +2,8 @@ import math
 
 import numpy as np
 
+from gradients import numerical_gradient
+
 
 # ============================================================
 # Part 1: logs turn products into sums
@@ -64,6 +66,18 @@ def cross_entropy(logits, target):
     return -log_softmax(logits)[target]
 
 
+# Gradient: dL/dz = softmax(z) - onehot(y), i.e. predicted minus actual.
+#   L = -z_y + log(sum_j e^(z_j))
+#   d/dz_i of the first term:   -1 if i == y, else 0   (that's -onehot)
+#   d/dz_i of the second term:  e^(z_i) / sum_j e^(z_j) = softmax(z)_i
+
+def cross_entropy_grad(logits, target):
+    """Slope of the loss for each logit. Always sums to 0."""
+    grad = softmax(logits)
+    grad[target] -= 1  # same as subtracting the one-hot vector
+    return grad
+
+
 # ============================================================
 # Demo and checks
 # ============================================================
@@ -108,5 +122,19 @@ if __name__ == "__main__":
         assert np.isclose(cross_entropy(logits, i), -np.log(p[i]))
     # log(softmax(x)) would be -inf here
     assert np.isclose(cross_entropy([1000.0, 0.0], 1), 1000)
+
+    # gradient: formula must match finite differences
+    print()
+    for i, word in enumerate(words):
+        grad = cross_entropy_grad(logits, i)
+        numeric = numerical_gradient(lambda z: cross_entropy(z, i), logits.tolist())
+        print(f"gradient if {word} is correct: {grad.round(3)}")
+        assert np.allclose(grad, numeric, atol=1e-6)
+        assert np.isclose(grad.sum(), 0)
+
+    # one step downhill must lower the loss
+    stepped = logits - 0.5 * cross_entropy_grad(logits, 2)
+    print(f"car loss after one step: {cross_entropy(logits, 2):.3f} -> {cross_entropy(stepped, 2):.3f}")
+    assert cross_entropy(stepped, 2) < cross_entropy(logits, 2)
 
     print("ok")
