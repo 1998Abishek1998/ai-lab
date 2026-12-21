@@ -1,6 +1,6 @@
 import numpy as np
 
-from vectors import dot, np_cosine
+from utils.vectors import dot, np_cosine
 
 
 # ============================================================
