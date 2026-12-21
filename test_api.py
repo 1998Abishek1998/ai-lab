@@ -1,8 +1,14 @@
+import os
+
+import httpx
 from fastapi.testclient import TestClient
 
 from api import app
 
-client = TestClient(app)
+# API_URL set: hit the running server over HTTP (shows in its log).
+# Not set: call the app in-process, no server needed.
+url = os.environ.get("API_URL")
+client = httpx.Client(base_url=url, timeout=30) if url else TestClient(app)
 
 assert client.get("/health").json() == {"status": "ok"}
 
