@@ -1,7 +1,7 @@
 import numpy as np
 
-from distributions import mean, variance
-from gradients import train
+from utils.distributions import mean, variance
+from utils.gradients import train
 
 
 # ============================================================

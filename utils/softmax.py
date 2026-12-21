@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from gradients import numerical_gradient
+from utils.gradients import numerical_gradient
 
 
 # ============================================================

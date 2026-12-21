@@ -1,6 +1,6 @@
 import math
 
-from gradients import numerical_derivative, numerical_gradient
+from utils.gradients import numerical_derivative, numerical_gradient
 
 
 # ============================================================
