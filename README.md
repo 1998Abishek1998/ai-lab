@@ -1,5 +1,7 @@
 # ai-lab
 
+RUN APP: uvicorn api:app --reload
+
 Practising the maths behind AI (linear algebra, gradients, the chain rule, statistics, softmax), in plain Python and numpy.
 Each file runs its own checks: `python3 <file>.py` prints `ok` when every assert passes.
 
