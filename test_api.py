@@ -15,6 +15,15 @@ assert r.json() == {"count": 1, "anomalies": [{"index": 10, "value": 180}]}
 # bad input is rejected with 422, not a crash
 assert client.post("/anomaly", json={"values": [1, 2, 3], "window": 5}).status_code == 422
 assert client.post("/anomaly", json={"values": ["a", "b"]}).status_code == 422
-assert client.post("/anomaly", json={"values": [1] * 10_001}).status_code == 422
+assert client.post("/anomaly", json={"values": [1] * 1_000_001}).status_code == 422
+
+# a big request stays fast
+import random, time
+big = [random.gauss(100, 10) for _ in range(1_000_000)]
+big[500_000] += 200
+t = time.perf_counter()
+r = client.post("/anomaly", json={"values": big, "window": 1000})
+print(f"1,000,000 values through the API: {time.perf_counter() - t:.2f}s")
+assert {"index": 500_000, "value": big[500_000]} in r.json()["anomalies"]
 
 print("ok")

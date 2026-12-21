@@ -1,4 +1,7 @@
 import random
+import time
+
+import numpy as np
 
 from utils.distributions import mean, std
 
@@ -10,13 +13,48 @@ from utils.distributions import mean, std
 def zscores(xs, window):
     """z_i = (x_i - mean) / std, where mean and std come from the `window`
     values before x_i. x_i is left out so a spike can't widen its own std.
-    The first `window` points have no history, so their z is 0."""
+    The first `window` points have no history, so their z is 0.
+
+    O(n) with rolling sums: sum over x[i-w:i] = c[i] - c[i-w], where c is the
+    cumulative sum. var = mean(x^2) - mean(x)^2."""
+    x = np.asarray(xs, dtype=float)
+    z = np.zeros(len(x))
+    spread = np.ptp(x) if len(x) else 0.0
+    if len(x) <= window or spread == 0:
+        return z
+
+    # centre first: mean(x^2) - mean(x)^2 loses all precision when values are
+    # big and close together (e.g. 1e9 +- 1). Centred, both terms stay small.
+    x = x - x.mean()
+    c1 = np.concatenate(([0.0], np.cumsum(x)))
+    c2 = np.concatenate(([0.0], np.cumsum(x * x)))
+    mu = (c1[window:-1] - c1[:-window - 1]) / window
+    var = np.maximum((c2[window:-1] - c2[:-window - 1]) / window - mu * mu, 0)
+    sigma = np.sqrt(var)
+    cur = x[window:]
+
+    # flat history: float rounding leaves sigma tiny, not exactly 0, so
+    # "flat" means sigma below 0.01% of the data's overall range.
+    # ponytail: cumsum rounding grows like sqrt(n), fine to ~1e8 points;
+    # past that, recompute the sums in chunks.
+    tol = 1e-4 * spread
+    flat = sigma <= tol
+    diff = cur - mu
+    z[window:] = np.where(
+        flat,
+        np.where(np.abs(diff) <= tol, 0.0, np.copysign(np.inf, diff)),
+        diff / np.where(flat, 1.0, sigma),
+    )
+    return z
+
+
+def zscores_loop(xs, window):
+    """Slow O(n * window) version, kept as the reference zscores is checked against."""
     zs = [0.0] * len(xs)
     for i in range(window, len(xs)):
         past = xs[i - window:i]
         mu, sigma = mean(past), std(past)
         if sigma == 0:
-            # flat history: any change at all is infinitely unusual
             zs[i] = 0.0 if xs[i] == mu else float("inf")
         else:
             zs[i] = (xs[i] - mu) / sigma
@@ -28,7 +66,7 @@ def flag(xs, window=50, k=3):
     # ponytail: a flagged spike stays in later windows and widens their std,
     # so a second spike right after is harder to catch. Skip flagged points
     # from the window (or use median/MAD) if spikes come in bursts.
-    return [i for i, z in enumerate(zscores(xs, window)) if abs(z) > k]
+    return np.flatnonzero(np.abs(zscores(xs, window)) > k).tolist()
 
 
 # ============================================================
@@ -52,7 +90,7 @@ if __name__ == "__main__":
     random.seed(0)
 
     # flat history: no change is fine, any change is flagged
-    assert zscores([5] * 5, window=3) == [0, 0, 0, 0, 0]
+    assert zscores([5] * 5, window=3).tolist() == [0, 0, 0, 0, 0]
     assert flag([5, 5, 5, 6], window=3) == [3]
 
     n, window = 2000, 50
@@ -70,5 +108,17 @@ if __name__ == "__main__":
 
     assert caught == spikes, "every spike must be flagged"
     assert false_rate < 0.01, "normal noise must rarely be flagged"
+
+    # fast version matches the loop, also with a big offset (precision trap)
+    for offset in (0, 1e9):
+        ys = [y + offset for y in xs[:500]]
+        assert np.allclose(zscores(ys, window), zscores_loop(ys, window), rtol=1e-6, atol=1e-6)
+        assert flag(ys, window) == [i for i, z in enumerate(zscores_loop(ys, window)) if abs(z) > 3]
+
+    big = [random.gauss(100, 10) for _ in range(1_000_000)]
+    t = time.perf_counter(); flag(big, 1000); fast = time.perf_counter() - t
+    t = time.perf_counter(); zscores_loop(big[:20_000], 1000); slow = time.perf_counter() - t
+    print(f"1,000,000 values, window 1000: {fast:.3f}s "
+          f"(loop: {slow:.2f}s for only 20,000 values)")
 
     print("ok")

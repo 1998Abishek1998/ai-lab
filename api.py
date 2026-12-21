@@ -22,9 +22,9 @@ def health():
 # ============================================================
 
 class AnomalyIn(BaseModel):
-    # caps bound the work: zscores is O(len(values) * window), so the worst case is 1e7 steps
-    values: list[float] = Field(min_length=2, max_length=10_000, description="numbers in time order")
-    window: int = Field(50, ge=2, le=1_000)
+    # cap bounds the work: zscores is O(n), 1e6 values take about 0.1s
+    values: list[float] = Field(min_length=2, max_length=1_000_000, description="numbers in time order")
+    window: int = Field(50, ge=2)
     k: float = Field(3, gt=0)
 
     model_config = {"allow_inf_nan": False}  # reject NaN and Infinity
