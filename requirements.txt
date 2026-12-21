@@ -1,0 +1,5 @@
+numpy
+matplotlib
+fastapi
+uvicorn[standard]
+httpx  # only for test_api.py

@@ -1,6 +1,6 @@
 # Anomaly detection
 
-Step 3 of [plan.md](../plan.md). Code: [anomaly.py](../anomaly.py). Run from the repo root: `python3 anomaly.py`, which prints `ok` when every assert passes.
+Step 3 of [plan.md](../plan.md). Code: [apps/anomaly.py](../apps/anomaly.py). Run from the repo root: `python3 -m apps.anomaly`, which prints `ok` when every assert passes.
 
 ## Goal
 
