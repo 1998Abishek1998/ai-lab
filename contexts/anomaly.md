@@ -10,7 +10,8 @@ Flag values far from normal. Done when injected spikes get flagged and normal no
 
 | Function | What it does |
 |---|---|
-| `zscores(xs, window)` | `z_i = (x_i - mean) / std`, using the `window` values before `x_i` |
+| `zscores(xs, window)` | `z_i = (x_i - mean) / std`, using the `window` values before `x_i`. O(n) with numpy rolling sums |
+| `zscores_loop(xs, window)` | The original O(n·window) loop, kept as the reference `zscores` is checked against |
 | `flag(xs, window=50, k=3)` | Indices where `\|z\| > k` |
 | `simulate_latency(n, spikes)` | `normal(100, 10)` ms per request, plus 80 ms at each spike index |
 
@@ -28,6 +29,16 @@ Reuses `mean` and `std` from `utils/distributions.py`.
 - 10/10 spikes caught (each about 8σ).
 - 9 false alarms (0.46%), against the textbook 0.27% beyond 3σ.
 
+## Speed
+
+Rolling sums: the sum over `x[i-w:i]` is `c[i] - c[i-w]`, where `c = cumsum(x)`. Same for `x²`, then `var = mean(x²) - mean(x)²`. One pass, so the window size doesn't change the cost.
+
+- 1,000,000 values, window 1000: **0.11s**. The loop took 2.4s for only 20,000 values, so about 1000× faster.
+- Through the API: 1M values in about 1.1s. JSON parsing is now the bottleneck, not the maths.
+- Two traps:
+  - `mean(x²) - mean(x)²` loses precision when values are big and close together (`1e9 ± 1`). The fix is to subtract the overall mean first. The check covers this with a `1e9` offset.
+  - Floats never give `std == 0` exactly, so "flat" means std below 0.01% of the data's range.
+
 ## Learned
 
 - **The false-alarm rate is above 0.27%** because the std comes from only 50 points, so it's noisy. A z-score built on an estimated std has heavier tails than a normal (that's the t-distribution). A bigger window gets closer to 0.27% but reacts more slowly.
@@ -42,4 +53,5 @@ Done: the basic z-score detector passes its checks.
 - Run it on `simulate_delivery_times` and see how many real delays get flagged. Skewed data breaks the 3σ assumption.
 - Use a robust version, median and MAD, which a single spike can't pull.
 - Leave flagged points out of the window, to catch burst spikes.
+- If JSON gets too slow for huge inputs, accept a CSV or binary upload instead of a JSON list.
 - Plot the series with flagged points marked, saved to `assests/`.
