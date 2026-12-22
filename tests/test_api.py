@@ -1,7 +1,7 @@
-"""Calls every endpoint of api.py with good, bad and unauthorised inputs.
+"""Calls every endpoint of the API (api/main.py) with good, bad and unauthorised inputs.
 
-In-process, no server needed:   python3 test_api.py
-Against a running server:       API_URL=https://127.0.0.1:8443 API_KEY=... API_CA=cert.pem python3 test_api.py
+In-process, no server needed:   python3 -m tests.test_api
+Against a running server:       API_URL=https://127.0.0.1:8443 API_KEY=... API_CA=cert.pem python3 -m tests.test_api
 (API_CA: the server's certificate, for a self-signed one. Leave out for a real one.)
 """
 import os
@@ -19,7 +19,7 @@ if url:
     client = httpx.Client(base_url=url, timeout=30, verify=os.environ.get("API_CA", True))
 else:
     key = os.environ.setdefault("API_KEY", secrets.token_urlsafe(32))  # before api reads it
-    from api import app
+    from api.main import app
     client = TestClient(app)
 
 auth = {"X-API-Key": key}

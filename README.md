@@ -7,17 +7,17 @@ Definitions with small examples: [theories/glossary.md](theories/glossary.md).
 
 ## API
 
-One FastAPI server (`api.py`) for every app: `POST /anomaly` and `POST /classify`, both behind an API key.
+One FastAPI server (`api/`) for every app: `POST /anomaly` and `POST /classify`, both behind an API key.
 
 ```
 pip install -r requirements.txt
 python3 -m apps.classify    # train once, saves apps/classify_weights.npz
 export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
-uvicorn api:app --reload    # docs at http://127.0.0.1:8000/docs
-python3 test_api.py         # prints ok
+uvicorn api.main:app --reload  # docs at http://127.0.0.1:8000/docs
+python3 -m tests.test_api      # prints ok
 ```
 
-HTTPS, security, request and response fields, examples and errors: [theories/api.md](theories/api.md).
+Folder structure, HTTPS, security, request and response fields, examples and errors: [theories/api.md](theories/api.md).
 
 ## apps/classify.py
 
