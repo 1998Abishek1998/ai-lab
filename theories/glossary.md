@@ -1,6 +1,6 @@
 # Glossary
 
-Every term used in the Python files: what it means, then a small example you can check by hand.
+Every term used in the Python files and the API: what it means, then a small example you can check by hand.
 
 1. [Vectors](#1-vectors) (`vectors.py`)
 2. [Matrices and layers](#2-matrices-and-layers) (`matrices.py`)
@@ -10,6 +10,9 @@ Every term used in the Python files: what it means, then a small example you can
 6. [Mean, variance, distributions](#6-mean-variance-distributions) (`distributions.py`)
 7. [Typical values and losses](#7-typical-values-and-losses) (`delivery_times.py`)
 8. [Exponentials, logs and softmax](#8-exponentials-logs-and-softmax) (`softmax.py`)
+9. [Anomaly detection](#9-anomaly-detection) (`apps/anomaly.py`)
+10. [Classifier](#10-classifier) (`apps/classify.py`)
+11. [Serving a model over an API](#11-serving-a-model-over-an-api) (`api/`)
 
 ## 1. Vectors
 
@@ -345,3 +348,108 @@ The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
 **Cross-entropy gradient** (`cross_entropy_grad`): the slope of the loss for each logit, which is predicted minus actual. It always adds up to 0.
 - Formula: `dL/dz = softmax(z) - onehot(y)`
 - Example: if car is correct, `[0.659, 0.242, 0.099] - [0, 0, 1] = [0.659, 0.242, -0.901]`
+
+## 9. Anomaly detection
+
+**Anomaly**: a value far from what recent history predicts.
+- Example: request latency steady around 100 ms, then one request at 180 ms.
+
+**Trailing window** (`window`): the `w` values just before point `i`. Point `i` itself is left out, so a spike can't widen its own standard deviation.
+- Example: in `[10, 11, 9, 12]` with `w = 3`, the window for `12` is `[10, 11, 9]`.
+
+**Rolling z-score** (`zscores`): how many standard deviations a point sits from the mean of its trailing window.
+- Formula: `z_i = (x_i - mean(window)) / std(window)`
+- Example: window `[10, 11, 9]` has mean 10 and std 0.816, so `12` scores `2 / 0.816 = 2.45`.
+
+**Threshold** (`k`): flag a point when `|z| > k`. Lower `k` flags more, higher flags less. Using `|z|` catches drops as well as spikes.
+- Example: with `k = 3`, plain normal noise is flagged only about 0.27% of the time.
+
+**False alarm** (false positive): a normal point that gets flagged. **Missed anomaly** (false negative): a real anomaly that doesn't.
+- Example: the demo catches all 10 injected spikes and raises 9 false alarms in about 1,940 normal points (0.46%).
+
+**Cumulative sum trick**: the sum of any window is a difference of two running totals, so every window costs the same, however wide. That makes the whole pass O(n) instead of O(n × window).
+- Formula: `c = [0, x0, x0+x1, ...]`, then `sum(x[i-w:i]) = c[i] - c[i-w]`
+- Example: `x = [1, 2, 3, 4]`, `c = [0, 1, 3, 6, 10]`, so `x[1:3]` sums to `c[3] - c[1] = 6 - 1 = 5`.
+
+**Catastrophic cancellation**: subtracting two nearly equal large numbers wipes out most of the digits. It's why `variance = mean(x²) - mean(x)²` fails on raw data.
+- Example: values `1e9 ± 1` give squares near `1e18`, where a float can't see a difference of 1. Subtract the mean first and the numbers stay small.
+
+**Overflow in squares**: values beyond about `1e154` become `inf` when squared, and the maths after that quietly gives `nan`. Scaling every value by the same power of 2 first is exact and leaves every z-score unchanged.
+- Example: `(1e200)²` is `inf`. A 50% jump after flat values of `1e200` went unflagged until the scaling was added.
+
+## 10. Classifier
+
+**Classification**: choosing one class out of a fixed set, as opposed to predicting a number (regression).
+- Example: an 8×8 image goes in, and one digit out of 0..9 comes out.
+
+**Hidden layer**: a layer between the input and the output. Its outputs are internal features, not answers.
+- Example: `64 → 32 → 10` has one hidden layer of 32 relu neurons.
+
+**He initialisation** (`init`): random starting weights with std `sqrt(2 / n_in)`. Activations then keep about the same size through relu layers, instead of shrinking or blowing up.
+- Example: 64 inputs give std `sqrt(2 / 64) = 0.177`.
+
+**Batch cross-entropy**: the mean of the per-example cross-entropy. The gradient is divided by `n` as well, because the loss is a mean.
+- Formula: `dL/dZ = (softmax(Z) - onehot(y)) / n`
+- Example: with 1,437 training images, each row of `probs - onehot` is divided by 1,437.
+
+**Accuracy** (`accuracy`): the share of predictions that are correct.
+- Example: 354 right out of 360 test images is `0.983`.
+
+**Baseline**: the score from guessing without a model, such as always predicting the most common class. A model is only useful if it clearly beats this.
+- Example: always guessing the most common digit scores `0.108`. The model scores `0.983`.
+
+**Overfitting**: learning the training data's quirks instead of the pattern, which shows up as a train score much better than the test score.
+- Example: train `0.994` against test `0.983` is a small gap. Train `1.00` against test `0.70` would be overfitting.
+
+**Confusion matrix**: counts of `[true class, predicted class]`. Correct answers sit on the diagonal, and every other cell is one kind of mistake.
+- Example: the busiest off-diagonal cell is "1 read as 4", once.
+
+**Inference**: using a trained model, which means a forward pass only, with no gradients and no training.
+- Example: the API loads the saved weights once and runs one `forward()` per request.
+
+**Confidence threshold** (`UNSURE_BELOW`): below a set top probability, the answer is marked unsure and handed to a person. Softmax always picks some class, even for garbage input.
+- Example: a blank image comes out as digit 4 with probability 0.24, so `unsure` is `true`.
+
+**Distribution shift**: real inputs differ from the training data, so accuracy drops, often without any error.
+- Example: the net was trained on clean, centred 8×8 scans. Phone photos of handwriting score lower until they are cropped, centred, shrunk and scaled the same way.
+
+## 11. Serving a model over an API
+
+**Endpoint**: an HTTP method plus a path that does one job.
+- Example: `POST /classify` takes an image and returns a digit.
+
+**Request and response body**: the JSON sent to and returned from an endpoint.
+- Example: `{"pixels": [64 numbers]}` in, and `{"digit": 3, "probability": 0.9996, ...}` out.
+
+**Status code**: a number that says how the request went: `200` ok, `401` no or wrong key, `405` wrong method, `413` body too large, `422` input failed validation.
+- Example: `{"pixels": [1, 2]}` gets `422`, because 64 values are required.
+
+**Schema validation** (`api/schemas/`): rules the input must pass before any code runs, such as types, lengths and ranges. pydantic checks them.
+- Example: a pixel of `17` is rejected, because the allowed range is 0..16.
+
+**Strict mode**: no type coercion. A string or a boolean is not a number, and unknown fields are errors.
+- Example: `"3"`, `true` and `{"windw": 10}` are all rejected. The last one would otherwise have run silently with the default window of 50.
+
+**API key**: a long random secret the client sends in a header (`X-API-Key`) to prove it is allowed in.
+- Example: `secrets.token_urlsafe(32)` gives 43 random characters.
+
+**Constant-time comparison** (`secrets.compare_digest`): comparing secrets in a way that takes the same time wherever they differ, so response timing doesn't reveal how much of a guess was right.
+- Example: `==` stops at the first wrong character, so a guess with the right first character answers slightly later.
+
+**Fail closed**: when a security setting is missing, refuse to run rather than run unprotected.
+- Example: with no `API_KEY`, or one under 32 characters, the server won't start.
+
+**Middleware** (`guard`): code that runs on every request before the route. It is the place for checks that must happen before any work, such as reading the body.
+- Example: `guard` returns `401` for a missing key before the JSON body is parsed.
+
+**HTTPS / TLS**: encrypts traffic between the client and the server, so the key and the data can't be read in transit. It needs a certificate, and a **self-signed certificate** is fine for local testing.
+- Example: `uvicorn ... --ssl-keyfile key.pem --ssl-certfile cert.pem`.
+
+**Liveness check** (`/health`): an open endpoint that only says the server is up. Load balancers call it.
+- Example: `GET /health` returns `{"status": "ok"}`.
+
+**Layers** (`routes → controllers → services`): routes handle the URL and auth, controllers turn the request into the response, and services hold the model. Each layer only calls the one below it.
+- Example: `POST /classify` goes from `routes/classify.py` to `controllers/classify.py` to `services/classifier.py` to `apps/classify.py`.
+
+**Event loop, thread pool and workers**: one server process answers many requests on one event loop. A plain `def` endpoint runs its maths in a thread pool, off the loop. Parsing the JSON body still happens on the loop, so a huge body pauses every other request in that process. `--workers 4` starts 4 processes, so the other 3 keep answering.
+- Example: during a 1,000,000-value `/anomaly` request (0.6 s), `/health` on the same single process waited up to 450 ms.

@@ -37,6 +37,8 @@ spike = {"values": [100, 101, 99, 100, 102, 98, 100, 101, 99, 100, 180], "window
 assert post("/anomaly", spike, headers={}).status_code == 401
 assert post("/anomaly", spike, headers={"X-API-Key": "wrong"}).status_code == 401
 assert post("/classify", {"pixels": [0] * 64}, headers={}).status_code == 401
+# key is checked before the body is read: junk without a key is 401, not 422
+assert client.post("/anomaly", content="{junk", headers={"Content-Type": "application/json"}).status_code == 401
 print("no key / wrong key: 401")
 
 # ---------- /anomaly ----------
@@ -53,6 +55,10 @@ dip = post("/anomaly", {"values": [50] * 5 + [51, 49] * 5 + [10], "window": 10, 
 assert dip.json()["anomalies"] == [{"index": 15, "value": 10}]
 print("anomaly, sudden drop:", dip.json())
 
+huge = post("/anomaly", {"values": [1e200] * 60 + [1.5e200], "window": 50})
+assert huge.json()["anomalies"] == [{"index": 60, "value": 1.5e200}]  # squares past 1e308 must not hide it
+print("anomaly, huge values:", huge.json())
+
 for bad in (
     {"values": [1, 2, 3], "window": 5},      # window too big
     {"values": ["a", "b"]},                  # not numbers
@@ -60,6 +66,7 @@ for bad in (
     {"values": [True, False, True]},         # bools are not numbers
     {"values": [1, 2, 3], "window": 2, "k": 0},
     {"values": [1] * 1_000_001},             # over the cap
+    {"values": [1, 2, 3], "windw": 2},       # typo: an error, not silently window=50
 ):
     assert post("/anomaly", bad).status_code == 422, bad
 
@@ -87,6 +94,7 @@ for bad in (
     {"pixels": [0] * 63 + [17]},             # out of range
     {"pixels": [0] * 63 + [-1]},
     [0] * 64,                                # not an object
+    {"pixels": [0] * 64, "admin": True},     # unknown field
 ):
     assert post("/classify", bad).status_code == 422, bad
 r = client.post("/classify", content='{"pixels": [' + "NaN," * 63 + "0]}",

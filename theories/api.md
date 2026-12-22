@@ -66,11 +66,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 
 | Protection | How | Response |
 |---|---|---|
-| API key | Header `X-API-Key` on every endpoint except `/health`. Compared with `secrets.compare_digest`, so response timing doesn't leak it | `401` |
+| API key | Header `X-API-Key` on every path except `/health` and the docs pages. Checked in middleware before the body is read, so callers without a key can't make the server parse anything. Compared with `secrets.compare_digest`, so response timing doesn't leak it | `401` |
 | Fail closed | `API_KEY` missing or under 32 characters: the server refuses to start | crash at startup |
 | HTTPS | uvicorn `--ssl-keyfile/--ssl-certfile`, or TLS at a reverse proxy in front | plain HTTP to the HTTPS port fails |
 | Body size cap | Over 32 MB (by `Content-Length`) is refused before parsing | `413` |
-| Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Lengths and ranges checked | `422` |
+| Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Unknown fields (a typo like `windw`) are errors. Lengths and ranges checked | `422` |
 | No echo | Error messages say which field and why, never repeat the input back | `422` |
 | Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify` | `422` |
 
@@ -135,7 +135,7 @@ Drops are flagged as well as spikes: the rule uses `|z|`.
 
 ### Performance
 
-1,000,000 values take about 0.1s of maths (about 1s end to end, mostly JSON). The z-scores use rolling sums, so cost grows with `n`, not `n × window`. The endpoint is a plain `def`, so FastAPI runs it in a thread pool and other requests are not blocked.
+1,000,000 values take about 0.1s of maths (about 1s end to end, mostly JSON). The z-scores use rolling sums, so cost grows with `n`, not `n × window`. The endpoint is a plain `def`, so the maths runs in a thread pool. Parsing the 20 MB JSON body still happens on the event loop: on a single process, `/health` waited up to 450 ms during one such request. Run with `--workers` so other processes keep answering.
 
 ## POST /classify
 
@@ -188,6 +188,7 @@ The net always picks a digit, even for a blank image or a letter. `unsure` is th
 | `/anomaly {"values": [1, 2, 3], "window": 5}` | window must be smaller than the number of values |
 | `/anomaly {"values": ["1", "2", "3"]}` | strings are not numbers |
 | `/anomaly {"values": [1, 2, 3], "window": 2, "k": 0}` | k must be greater than 0 |
+| `/anomaly {"values": [1, 2, 3], "windw": 2}` | unknown field: a typo, not silently the default window |
 | `/classify {"pixels": [1, 2]}` | must be exactly 64 values |
 | `/classify` with `true`, `NaN` or a value outside 0..16 | not a finite number in range |
 

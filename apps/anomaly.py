@@ -19,6 +19,12 @@ def zscores(xs, window):
     cumulative sum. var = mean(x^2) - mean(x)^2."""
     x = np.asarray(xs, dtype=float)
     z = np.zeros(len(x))
+    if len(x):
+        # scale into [-1, 1] by a power of 2 (exact, no rounding). Values past
+        # ~1e154 overflow to inf when squared below, and a spike goes unseen.
+        # z is the same at any scale.
+        _, e = np.frexp(np.abs(x).max())
+        x = np.ldexp(x, -e)
     spread = np.ptp(x) if len(x) else 0.0
     if len(x) <= window or spread == 0:
         return z
@@ -108,6 +114,10 @@ if __name__ == "__main__":
 
     assert caught == spikes, "every spike must be flagged"
     assert false_rate < 0.01, "normal noise must rarely be flagged"
+
+    # huge values: squares would overflow without scaling, the spike must still show
+    assert flag([1e200] * 60 + [1.5e200], window=50) == [60]
+    assert flag([1.7e308] * 10 + [-1.7e308], window=5) == [10]
 
     # fast version matches the loop, also with a big offset (precision trap)
     for offset in (0, 1e9):
