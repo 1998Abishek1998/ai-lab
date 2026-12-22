@@ -3,6 +3,8 @@
 Run:  python3 -m apps.classify
 Data: sklearn's bundled 8x8 digits (1,797 images, no download needed).
 """
+from pathlib import Path
+
 import numpy as np
 from sklearn.datasets import load_digits
 
@@ -78,6 +80,19 @@ def train(X, y, X_test, y_test, hidden=32, lr=0.5, steps=500, seed=0, log_every=
     return p
 
 
+WEIGHTS = Path(__file__).with_name("classify_weights.npz")
+
+
+def save(p, path=WEIGHTS):
+    np.savez(path, **p)
+
+
+def load(path=WEIGHTS):
+    """Trained weights. Train once with `python3 -m apps.classify`, then serve from this file."""
+    with np.load(path) as f:
+        return {k: f[k] for k in f.files}
+
+
 def split(X, y, test=0.2, seed=0):
     """Shuffle, then cut. Data is often stored in some order (by class, time or source), and a plain cut would carry that order into the test set."""
     idx = np.random.default_rng(seed).permutation(len(y))
@@ -132,4 +147,9 @@ if __name__ == "__main__":
 
     assert test_acc > 0.9, "test accuracy must be clearly above guessing"
     assert train_acc - test_acc < 0.05, "big train/test gap means overfitting"
+
+    # only a model that passed the checks gets saved for serving
+    save(p)
+    assert accuracy(load(), X_test, y_test) == test_acc
+    print(f"saved {WEIGHTS.name}")
     print("ok")

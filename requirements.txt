@@ -4,3 +4,4 @@ fastapi
 uvicorn[standard]
 httpx  # only for test_api.py
 scikit-learn  # only for the bundled digits dataset in apps/classify.py
+flask  # flask_api.py
