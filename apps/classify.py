@@ -6,7 +6,6 @@ Data: sklearn's bundled 8x8 digits (1,797 images, no download needed).
 from pathlib import Path
 
 import numpy as np
-from sklearn.datasets import load_digits
 
 from utils.gradients import numerical_gradient
 from utils.softmax import log_softmax, softmax
@@ -60,6 +59,11 @@ def predict(p, X):
     return forward(p, X)[0].argmax(axis=1)
 
 
+def predict_proba(p, X):
+    """(n, 10) probabilities, each row sums to 1."""
+    return softmax(forward(p, X)[0])
+
+
 def accuracy(p, X, y):
     return (predict(p, X) == y).mean()
 
@@ -105,6 +109,7 @@ def split(X, y, test=0.2, seed=0):
 # ============================================================
 
 if __name__ == "__main__":
+    from sklearn.datasets import load_digits  # training only: the server never imports sklearn
     digits = load_digits()
     X = digits.data / 16.0   # pixels 0..16 -> 0..1, same scale for every input
     y = digits.target
