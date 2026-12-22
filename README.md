@@ -1,11 +1,19 @@
 # ai-lab
 
-RUN APP: uvicorn api:app --reload
-
 Practising the maths behind AI (linear algebra, gradients, the chain rule, statistics, softmax), in plain Python and numpy.
 Each file runs its own checks: `python3 <file>.py` prints `ok` when every assert passes.
 
 Definitions with small examples: [theories/glossary.md](theories/glossary.md).
+
+## API
+
+```
+pip install -r requirements.txt
+uvicorn api:app --reload          # docs at http://127.0.0.1:8000/docs
+python3 test_api.py               # prints ok
+```
+
+Endpoints (`GET /health`, `POST /anomaly`), request and response fields, examples and errors: [theories/api.md](theories/api.md).
 
 ```
 python3 -m venv .venv            # first time only
