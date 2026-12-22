@@ -1,12 +1,43 @@
 # API endpoints
 
-One FastAPI server, `api.py`, with one endpoint per app in `apps/`.
+One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 
 | Method | Path | Key needed | What it does |
 |---|---|---|---|
 | GET | `/health` | no | Liveness check, for load balancers |
 | POST | `/anomaly` | yes | Flag values that jump away from their recent history |
 | POST | `/classify` | yes | Which digit an 8×8 image shows |
+
+## Structure
+
+```
+api/
+  main.py               builds the app: middleware, error handler, routers
+  core/
+    config.py           settings from env: API_KEY, body cap, limits, unsure threshold
+    security.py         API key check, body size cap, 422 handler that never echoes input
+  routes/               URL path, HTTP method, auth. Nothing else
+    health.py  anomaly.py  classify.py
+  controllers/          request schema in -> call service -> response schema out
+    anomaly.py  classify.py
+  services/             the models as the server uses them (weights loaded once)
+    anomaly.py  classifier.py
+  schemas/              request and response models: every validation rule lives here
+    common.py  anomaly.py  classify.py
+apps/                   the maths and training, runnable on their own (python3 -m apps.classify)
+tests/test_api.py       calls every endpoint, in-process or against a live server
+```
+
+A request goes `routes -> controllers -> services -> apps/`. Each layer only calls the one below it.
+
+To add an endpoint, e.g. `/search`:
+1. `apps/search.py`: the algorithm.
+2. `api/schemas/search.py`: input and output models.
+3. `api/services/search.py`: load anything heavy once, expose one function.
+4. `api/controllers/search.py`: schema in, service call, schema out.
+5. `api/routes/search.py`: an `APIRouter` with `dependencies=secured`.
+6. `api/main.py`: add `search` to the router list.
+7. `tests/test_api.py`: good, bad and no-key calls.
 
 ## Run
 
@@ -15,8 +46,8 @@ pip install -r requirements.txt
 python3 -m apps.classify    # train once: saves apps/classify_weights.npz, which the server loads
 export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
 
-uvicorn api:app --reload                                    # dev, http://127.0.0.1:8000
-uvicorn api:app --workers 4 --host 0.0.0.0 \
+uvicorn api.main:app --reload                                    # dev, http://127.0.0.1:8000
+uvicorn api.main:app --workers 4 --host 0.0.0.0 \
   --ssl-keyfile key.pem --ssl-certfile cert.pem             # prod, https, one process per CPU core
 ```
 
@@ -163,8 +194,8 @@ The net always picks a digit, even for a blank image or a letter. `unsure` is th
 ## Testing
 
 ```
-python3 test_api.py                                         # in-process, no server needed
-API_URL=https://127.0.0.1:8443 API_KEY=$API_KEY API_CA=cert.pem python3 test_api.py   # live server
+python3 -m tests.test_api                                       # in-process, no server needed
+API_URL=https://127.0.0.1:8443 API_KEY=$API_KEY API_CA=cert.pem python3 -m tests.test_api # live server
 ```
 
 `API_CA` is only for a self-signed certificate. The test calls every endpoint with good inputs, bad inputs, no key and a wrong key, an oversized body, and a 1,000,000-value request. Prints `ok`.
