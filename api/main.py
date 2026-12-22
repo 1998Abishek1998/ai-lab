@@ -12,11 +12,11 @@ Request flow:  routes (path, auth)  ->  controllers (schema in/out)  ->  service
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from api.core.security import limit_body, validation_error
+from api.core.security import guard, validation_error
 from api.routes import anomaly, classify, health
 
 app = FastAPI(title="ai-lab")
-app.middleware("http")(limit_body)
+app.middleware("http")(guard)
 app.add_exception_handler(RequestValidationError, validation_error)
 
 for route in (health, anomaly, classify):

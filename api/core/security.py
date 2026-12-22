@@ -1,4 +1,4 @@
-"""API key check, body size cap, and a 422 handler that never echoes input."""
+"""API key check (before the body is read), body size cap, and a 422 handler that never echoes input."""
 import secrets
 
 from fastapi import Depends, HTTPException, Request, Security
@@ -11,21 +11,41 @@ from api.core.config import API_KEY, MAX_BODY
 key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def require_key(key: str | None = Security(key_header)):
+UNAUTHORISED = {"detail": "missing or wrong X-API-Key"}
+CHALLENGE = {"WWW-Authenticate": "APIKey"}
+
+
+def key_ok(key: str | None) -> bool:
     # compare_digest takes the same time whether the first or last character
     # differs, so response timing doesn't leak the key one character at a time
-    if key is None or not secrets.compare_digest(key.encode(), API_KEY.encode()):
-        raise HTTPException(401, "missing or wrong X-API-Key", headers={"WWW-Authenticate": "APIKey"})
+    return key is not None and secrets.compare_digest(key.encode(), API_KEY.encode())
 
 
-secured = [Depends(require_key)]  # pass to a router: every route on it needs the key
+def require_key(key: str | None = Security(key_header)):
+    if not key_ok(key):
+        raise HTTPException(401, UNAUTHORISED["detail"], headers=CHALLENGE)
 
 
-async def limit_body(request: Request, call_next):
+# pass to a router: shows the lock and "Authorize" in /docs, and checks the key
+# again in case a route is ever reached without guard
+secured = [Depends(require_key)]
+
+
+# no key needed: health checks and the docs pages (they hold no data)
+OPEN_PATHS = {"/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+
+
+async def guard(request: Request, call_next):
+    """Runs before FastAPI reads the body. Without it, FastAPI parses the JSON
+    first and only then runs require_key, so anyone without a key could make
+    the server parse 32 MB."""
+    if request.url.path not in OPEN_PATHS:
+        if not key_ok(request.headers.get("x-api-key")):
+            return JSONResponse(UNAUTHORISED, status_code=401, headers=CHALLENGE)
     # ponytail: trusts Content-Length; a chunked body without one gets through.
     # In prod the reverse proxy (nginx client_max_body_size) is the hard cap.
     size = request.headers.get("content-length", "0")
-    if not size.isdigit() or int(size) > MAX_BODY:
+    if not size.isdecimal() or int(size) > MAX_BODY:  # isdecimal: "²" is a digit but int() rejects it
         return JSONResponse({"detail": "body too large"}, status_code=413)
     return await call_next(request)
 

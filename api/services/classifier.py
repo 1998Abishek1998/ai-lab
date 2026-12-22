@@ -3,8 +3,11 @@ import numpy as np
 
 from apps import classify
 
-# once at startup; the server never trains. Train with: python3 -m apps.classify
-weights = classify.load()
+# once at startup; the server never trains
+try:
+    weights = classify.load()
+except FileNotFoundError:
+    raise RuntimeError(f"no trained model at {classify.WEIGHTS}: run python3 -m apps.classify first") from None
 
 
 def predict_proba(pixels):
