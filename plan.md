@@ -10,7 +10,7 @@ Each step reuses the files before it. Same rule as the rest of the repo: plain P
 | 1 | Delivery-time neural net, trained from scratch | matrices, gradients, chain_rule, delivery_times | todo |
 | 2 | Semantic search over `theories/glossary.md` | vectors, matrices | todo |
 | 3 | Anomaly detection | distributions | done ([notes](contexts/anomaly.md)) |
-| 4 | Classifier (softmax + cross-entropy) | softmax + step 1 | todo |
+| 4 | Classifier (softmax + cross-entropy) | softmax + step 1 | done (`apps/classify.py`) |
 | 5 | Recommendation engine | vectors, matrices, gradients | todo |
 | 6 | Tiny character-level language model + attention | everything | todo |
 | 7 | Ship one as a service | any of the above | todo |

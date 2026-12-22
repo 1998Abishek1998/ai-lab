@@ -15,6 +15,25 @@ python3 test_api.py               # prints ok
 
 Endpoints (`GET /health`, `POST /anomaly`), request and response fields, examples and errors: [theories/api.md](theories/api.md).
 
+## apps/classify.py
+
+Digit classifier, `64 → 32 → 10` net (relu, then softmax), trained from scratch on sklearn's bundled 8×8 digits. Run `python3 -m apps.classify`.
+
+- Loss: mean cross-entropy over the batch. Gradient at the logits is `(probs - one_hot) / n`, then the chain rule carries it back through `W2`, relu, `W1`.
+- Gradient check against finite differences: relative error `~6e-11`.
+- Full-batch gradient descent, `lr 0.5`, 500 steps, 80/20 shuffled split:
+
+```
+step    0  train loss 2.311  test loss 2.342
+step  500  train loss 0.046  test loss 0.066
+accuracy  train 0.994  test 0.983  guessing 0.108
+```
+
+Watch out for:
+- Shuffle before splitting. Data is often stored in some order (by class, time or source), and a plain cut carries that order into the test set.
+- Scale pixels to 0..1 (`/ 16`). With raw 0..16 inputs, the same `lr 0.5` blows up and test accuracy drops to 8%, below guessing.
+- Use `log_softmax` for the loss, not `log(softmax(z))`.
+
 ```
 python3 -m venv .venv            # first time only
 source .venv/bin/activate
