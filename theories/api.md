@@ -1,26 +1,61 @@
-# API endpoints (FastAPI)
+# API endpoints
 
-HTTP API over the apps in `apps/`, defined in `api.py`. One endpoint per app.
+One FastAPI server, `api.py`, with one endpoint per app in `apps/`.
+
+| Method | Path | Key needed | What it does |
+|---|---|---|---|
+| GET | `/health` | no | Liveness check, for load balancers |
+| POST | `/anomaly` | yes | Flag values that jump away from their recent history |
+| POST | `/classify` | yes | Which digit an 8×8 image shows |
+
+## Run
 
 ```
 pip install -r requirements.txt
-uvicorn api:app --reload                     # dev, http://127.0.0.1:8000
-uvicorn api:app --workers 4 --host 0.0.0.0   # prod, one process per CPU core
+python3 -m apps.classify    # train once: saves apps/classify_weights.npz, which the server loads
+export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+
+uvicorn api:app --reload                                    # dev, http://127.0.0.1:8000
+uvicorn api:app --workers 4 --host 0.0.0.0 \
+  --ssl-keyfile key.pem --ssl-certfile cert.pem             # prod, https, one process per CPU core
 ```
 
-Interactive docs (try every endpoint in the browser): http://127.0.0.1:8000/docs
+Interactive docs: http://127.0.0.1:8000/docs. Click "Authorize" and paste the key.
 
-| Method | Path | What it does |
+For a local HTTPS test, a self-signed certificate:
+
+```
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
+  -addext "subjectAltName=IP:127.0.0.1" -keyout key.pem -out cert.pem
+```
+
+`*.pem` is in `.gitignore`. Never commit the key file or `API_KEY`.
+
+## Security
+
+| Protection | How | Response |
 |---|---|---|
-| GET | `/health` | Liveness check |
-| POST | `/anomaly` | Flag values that jump away from their recent history |
+| API key | Header `X-API-Key` on every endpoint except `/health`. Compared with `secrets.compare_digest`, so response timing doesn't leak it | `401` |
+| Fail closed | `API_KEY` missing or under 32 characters: the server refuses to start | crash at startup |
+| HTTPS | uvicorn `--ssl-keyfile/--ssl-certfile`, or TLS at a reverse proxy in front | plain HTTP to the HTTPS port fails |
+| Body size cap | Over 32 MB (by `Content-Length`) is refused before parsing | `413` |
+| Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Lengths and ranges checked | `422` |
+| No echo | Error messages say which field and why, never repeat the input back | `422` |
+| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify` | `422` |
+
+Not covered by the app, do at the proxy (nginx, a cloud load balancer) in prod:
+- Rate limiting per client.
+- A hard body cap for chunked uploads with no `Content-Length` (nginx `client_max_body_size`).
+- Rotating keys, or one key per client.
 
 ## GET /health
 
-Returns `{"status": "ok"}` when the server is up.
-
 ```
-curl http://127.0.0.1:8000/health
+curl https://127.0.0.1:8443/health
+```
+
+```json
+{"status": "ok"}
 ```
 
 ## POST /anomaly
@@ -40,7 +75,7 @@ flag i  if  |z_i| > k
 
 | Field | Type | Default | Rule |
 |---|---|---|---|
-| `values` | list of numbers | required | In time order. 2 to 1,000,000 values, no `NaN` or `Infinity` |
+| `values` | list of numbers | required | In time order. 2 to 1,000,000 values |
 | `window` | int | `50` | At least 2, and smaller than the number of values |
 | `k` | float | `3` | Greater than 0. Lower flags more, higher flags less |
 
@@ -51,57 +86,25 @@ flag i  if  |z_i| > k
 | `count` | int | Number of flagged points |
 | `anomalies` | list of `{index, value}` | Position (from 0) and value of each flagged point |
 
-### Example
+### Examples
 
 ```
-curl -X POST http://127.0.0.1:8000/anomaly \
-  -H "Content-Type: application/json" \
+curl -X POST https://127.0.0.1:8443/anomaly \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
   -d '{"values": [100, 101, 99, 100, 102, 98, 100, 101, 99, 100, 180], "window": 10}'
 ```
 
-```json
-{"count": 1, "anomalies": [{"index": 10, "value": 180.0}]}
-```
-
-### Errors
-
-Bad input returns `422` with a message saying which field failed, never a crash:
-
-| Request | Why it fails |
+| Input | Result |
 |---|---|
-| `{"values": [1, 2, 3], "window": 5}` | window must be smaller than the number of values |
-| `{"values": ["a", "b"]}` | values must be numbers |
-| `{"values": [1, 2, 3], "window": 2, "k": 0}` | k must be greater than 0 |
-| 1,000,001 values | over the cap |
+| steady around 100, then `180` | `{"count": 1, "anomalies": [{"index": 10, "value": 180.0}]}` |
+| steady around 100, then `101` | `{"count": 0, "anomalies": []}` |
+| steady around 50, then a drop to `10` | `{"count": 1, "anomalies": [{"index": 15, "value": 10.0}]}` |
+
+Drops are flagged as well as spikes: the rule uses `|z|`.
 
 ### Performance
 
-1,000,000 values take about 0.1s of maths: the z-scores use rolling sums, so cost grows with `n`, not `n × window`. The endpoint is a plain `def`, so FastAPI runs it in a thread pool and other requests are not blocked.
-
-## Testing
-
-```
-python3 test_api.py                                  # in-process, no server needed
-API_URL=http://127.0.0.1:8000 python3 test_api.py    # against a running server
-```
-
-Prints `ok` when every check passes.
-
-# Flask API: digit classifier
-
-Separate app in `flask_api.py`, serving the trained net from `apps/classify.py`.
-It loads `apps/classify_weights.npz` once at startup; the server never trains.
-
-```
-python3 -m apps.classify                    # train, check, save weights (once, and after any retrain)
-flask --app flask_api run --port 5000       # dev, http://127.0.0.1:5000
-gunicorn -w 4 -b 0.0.0.0:5000 flask_api:app # prod (pip install gunicorn)
-```
-
-| Method | Path | What it does |
-|---|---|---|
-| GET | `/health` | Liveness check |
-| POST | `/classify` | Which digit an 8×8 image shows |
+1,000,000 values take about 0.1s of maths (about 1s end to end, mostly JSON). The z-scores use rolling sums, so cost grows with `n`, not `n × window`. The endpoint is a plain `def`, so FastAPI runs it in a thread pool and other requests are not blocked.
 
 ## POST /classify
 
@@ -109,7 +112,7 @@ gunicorn -w 4 -b 0.0.0.0:5000 flask_api:app # prod (pip install gunicorn)
 
 | Field | Type | Rule |
 |---|---|---|
-| `pixels` | list of numbers | Exactly 64: an 8×8 image, row by row. Each 0 (blank) to 16 (full ink), finite |
+| `pixels` | list of numbers | Exactly 64: an 8×8 image, row by row. Each 0 (blank) to 16 (full ink) |
 
 The input must look like the training images: one digit, roughly centred, ink is the high value. A photo has to be converted first (grayscale, invert so ink is high, crop, shrink to 8×8, scale to 0..16). The server divides by 16 itself, same as training.
 
@@ -122,36 +125,46 @@ The input must look like the training images: one digit, roughly centred, ink is
 | `unsure` | bool | `true` when `probability` is below 0.9: send to a person, don't trust it |
 | `probabilities` | list of 10 floats | Probability of each digit 0..9, sums to 1 |
 
-The net always picks a digit, even for a blank image or a letter. `unsure` is the guard: a blank image comes back as digit 4 with probability 0.24, `unsure: true`.
-
-### Example
+### Examples
 
 ```
-curl -X POST http://127.0.0.1:5000/classify \
-  -H "Content-Type: application/json" \
+curl -X POST https://127.0.0.1:8443/classify \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
   -d '{"pixels": [0,0,7,15,13,1,0,0, 0,8,13,6,15,4,0,0, 0,2,1,13,13,0,0,0, 0,0,2,15,11,1,0,0, 0,0,0,1,12,12,1,0, 0,0,0,0,1,10,8,0, 0,0,8,4,5,14,9,0, 0,0,7,13,13,9,0,0]}'
 ```
 
-```json
-{"digit": 3, "probability": 0.9996, "unsure": false,
- "probabilities": [0.0, 0.0, 0.0001, 0.9996, 0.0, 0.0001, 0.0, 0.0, 0.0001, 0.0002]}
-```
+| Input | Result |
+|---|---|
+| a handwritten 3 (above) | digit 3, probability 0.9996, `unsure: false` |
+| a 0 the model never saw | digit 0, probability 0.9984, `unsure: false` |
+| a blank image (64 zeros) | digit 4, probability 0.2448, `unsure: true` |
+| all 360 unseen test digits | 98.3% correct |
 
-### Errors
+The net always picks a digit, even for a blank image or a letter. `unsure` is the guard.
 
-Bad input returns `400` with `{"error": "<message>"}`, never a crash:
+## Errors
+
+| Status | When | Body |
+|---|---|---|
+| `401` | `X-API-Key` missing or wrong | `{"detail": "missing or wrong X-API-Key"}` |
+| `413` | body over 32 MB | `{"detail": "body too large"}` |
+| `422` | input fails validation | `{"detail": [{"loc": [...], "msg": "..."}]}`, at most 10 errors |
+
+`422` examples:
 
 | Request | Why it fails |
 |---|---|
-| not JSON, or not an object | body must be a JSON object |
-| `{"pixels": [1, 2]}` | must be exactly 64 values |
-| `{"pixels": ["a", ...]}`, `true`, `NaN` | must be finite numbers |
-| a value below 0 or above 16 | out of range |
+| `/anomaly {"values": [1, 2, 3], "window": 5}` | window must be smaller than the number of values |
+| `/anomaly {"values": ["1", "2", "3"]}` | strings are not numbers |
+| `/anomaly {"values": [1, 2, 3], "window": 2, "k": 0}` | k must be greater than 0 |
+| `/classify {"pixels": [1, 2]}` | must be exactly 64 values |
+| `/classify` with `true`, `NaN` or a value outside 0..16 | not a finite number in range |
 
-### Testing
+## Testing
 
 ```
-python3 test_flask_api.py   # in-process, no server needed
+python3 test_api.py                                         # in-process, no server needed
+API_URL=https://127.0.0.1:8443 API_KEY=$API_KEY API_CA=cert.pem python3 test_api.py   # live server
 ```
 
-Sends all 360 held-out test digits through the endpoint (accuracy 0.983, same as training), checks the blank image is `unsure`, and checks every bad input gets a 400. Prints `ok`.
+`API_CA` is only for a self-signed certificate. The test calls every endpoint with good inputs, bad inputs, no key and a wrong key, an oversized body, and a 1,000,000-value request. Prints `ok`.
