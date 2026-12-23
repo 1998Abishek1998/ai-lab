@@ -14,11 +14,11 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from api.core.security import guard, validation_error
-from api.routes import anomaly, classify, delivery, health
+from api.routes import anomaly, classify, delivery, health, search
 
 app = FastAPI(title="ai-lab")
 app.middleware("http")(guard)
 app.add_exception_handler(RequestValidationError, validation_error)
 
-for route in (health, anomaly, classify, delivery):
+for route in (health, anomaly, classify, delivery, search):
     app.include_router(route.router)

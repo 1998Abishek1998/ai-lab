@@ -24,3 +24,7 @@ MAX_BATCH = 1_000
 # lru_cache size for single predictions, per worker process (not shared: a network cache
 # like Redis costs ~100x more per lookup than the 5-10 us forward pass it would save)
 CACHE_SIZE = 10_000
+
+# /search: longest question in characters, and most results per request
+MAX_QUESTION = 500
+MAX_K = 20
