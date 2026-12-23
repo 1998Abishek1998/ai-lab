@@ -11,7 +11,7 @@ Each step reuses the files before it. Same rule as the rest of the repo: plain P
 | 2 | Semantic search over `theories/glossary.md` | vectors, matrices | done (`apps/search.py`) |
 | 3 | Anomaly detection | distributions | done ([notes](contexts/anomaly.md)) |
 | 4 | Classifier (softmax + cross-entropy) | softmax + step 1 | done (`apps/classify.py`) |
-| 5 | Recommendation engine | vectors, matrices, gradients | todo |
+| 5 | Recommendation engine | vectors, matrices, gradients | done (`apps/recommend.py`) |
 | 6 | Tiny character-level language model + attention | everything | todo |
 | 7 | Ship one as a service | any of the above | todo |
 
