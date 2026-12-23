@@ -10,6 +10,7 @@ One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 | POST | `/classify/batch` | yes | Up to 1,000 images in one call |
 | POST | `/delivery` | yes | How many minutes a delivery will take |
 | POST | `/delivery/batch` | yes | Up to 1,000 deliveries in one call |
+| POST | `/search` | yes | Closest glossary entries to a question (`k` up to 20) |
 
 ## Structure
 
@@ -20,13 +21,13 @@ api/
     config.py           settings from env: API_KEY, body cap, limits, batch cap, cache size, unsure threshold
     security.py         API key check, body size cap, 422 handler that never echoes input
   routes/               URL path, HTTP method, auth. Nothing else
-    health.py  anomaly.py  classify.py  delivery.py
+    health.py  anomaly.py  classify.py  delivery.py  search.py
   controllers/          request schema in -> call service -> response schema out
-    anomaly.py  classify.py  delivery.py
+    anomaly.py  classify.py  delivery.py  search.py
   services/             the models as the server uses them (weights loaded once)
-    anomaly.py  classifier.py  delivery.py
+    anomaly.py  classifier.py  delivery.py  search.py
   schemas/              request and response models: every validation rule lives here
-    common.py  anomaly.py  classify.py  delivery.py
+    common.py  anomaly.py  classify.py  delivery.py  search.py
 apps/                   the maths and training, runnable on their own (python3 -m apps.classify)
 tests/test_api.py       calls every endpoint, in-process or against a live server
 ```
