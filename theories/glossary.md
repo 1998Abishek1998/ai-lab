@@ -13,6 +13,7 @@ Every term used in the Python files and the API: what it means, then a small exa
 9. [Anomaly detection](#9-anomaly-detection) (`apps/anomaly.py`)
 10. [Classifier](#10-classifier) (`apps/classify.py`)
 11. [Serving a model over an API](#11-serving-a-model-over-an-api) (`api/`)
+12. [Delivery-time net](#12-delivery-time-net) (`apps/train.py`)
 
 ## 1. Vectors
 
@@ -453,3 +454,41 @@ The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
 
 **Event loop, thread pool and workers**: one server process answers many requests on one event loop. A plain `def` endpoint runs its maths in a thread pool, off the loop. Parsing the JSON body still happens on the loop, so a huge body pauses every other request in that process. `--workers 4` starts 4 processes, so the other 3 keep answering.
 - Example: during a 1,000,000-value `/anomaly` request (0.6 s), `/health` on the same single process waited up to 450 ms.
+
+## 12. Delivery-time net
+
+**Regression net**: a net that predicts a number rather than a class. It has one output, no softmax and an MSE loss.
+- Example: distance, traffic and hour go in, and minutes come out.
+
+**Parameter count**: add `in * out + out` for each layer.
+- Example: `3 → 16 → 1` has `3*16 + 16 + 16*1 + 1 = 81` parameters, so the backward pass returns 81 gradients.
+
+**Training loop** (`train`): forward, loss, backward, update, then repeat. Each pass through it is one step.
+- Example: `apps/train.py` takes 3,000 steps, and each step updates all 81 parameters once.
+
+**Full-batch gradient descent**: every step uses every training row. It suits data that fits in one matmul. Minibatches are for data that doesn't.
+- Example: all 1,600 training deliveries go through each step.
+
+**MSE gradient for a batch**: the slope of the loss with respect to each prediction. Divide by `n` because the loss is a mean.
+- Formula: `dL/dP = 2 * (P - y) / n`
+- Example: predictions `[3, 5]` and targets `[2, 7]` give `2 * [1, -2] / 2 = [1, -2]`.
+
+**ReLU gradient**: ReLU passes the incoming gradient through where `z > 0` and blocks it where `z ≤ 0`.
+- Formula: `dZ = dH * (Z > 0)`
+- Example: `Z = [-1, 2]` and `dH = [0.5, 0.5]` give `dZ = [0, 0.5]`.
+
+**Standardised target**: the target is scaled like the inputs, so the net predicts z-scores. Undo the scaling to get the real units back.
+- Formula: `minutes = z * std + mean`
+- Example: with mean 40 and std 20, a prediction of `0.5` means `0.5 * 20 + 40 = 50` minutes.
+
+**RMSE, root mean squared error**: the square root of the MSE, which puts the error back in the target's units.
+- Example: test MSE `0.022` on standardised minutes with std `20.56` gives `sqrt(0.022) * 20.56 ≈ 3.05` minutes.
+
+**Noise floor**: the error no model can get below, because the noise in the data is random.
+- Example: the simulated noise has std 2 minutes, so a test RMSE of 3.05 is close to the best possible.
+
+**Loss curve**: train and test loss plotted at every step. Both should fall together. If test turns upward while train keeps falling, the net is overfitting.
+- Example: `assests/train_loss.png`, where both curves end at `0.022`.
+
+**Generalisation gap**: test loss minus train loss. A small gap means the net learned the pattern, not just the training rows.
+- Example: `0.022 - 0.022 ≈ 0`. The script fails if the gap is above `0.05`.

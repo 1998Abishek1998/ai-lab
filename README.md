@@ -17,6 +17,7 @@ pip install -r requirements.txt  # first time only
 |---|---|---|
 | `utils/` | The maths: vectors, matrices, gradients, chain rule, distributions, delivery times, softmax | `python3 -m utils.vectors` (any file) |
 | `apps/anomaly.py` | Rolling z-score anomaly detection | `python3 -m apps.anomaly` |
+| `apps/train.py` | Delivery-time net, `3 → 16 → 1` regression from scratch, test RMSE 3.05 min, saves a loss plot | `python3 -m apps.train` |
 | `apps/classify.py` | Digit classifier, `64 → 32 → 10` net from scratch, 98.3% test accuracy | `python3 -m apps.classify` (also saves the model) |
 | `api/` | One FastAPI server for the apps, behind an API key | see below |
 | `tests/test_api.py` | Calls every endpoint with good, bad and unauthorised inputs | `python3 -m tests.test_api` |
