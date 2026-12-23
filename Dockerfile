@@ -6,6 +6,13 @@ FROM python:3.13-slim
 WORKDIR /app
 # server needs only these; sklearn and matplotlib are for training and tests
 RUN pip install --no-cache-dir numpy fastapi "uvicorn[standard]"
+# /search: CPU-only torch (the default wheel pulls ~2 GB of CUDA), then sentence-transformers
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir sentence-transformers
+# bake the embedding model into the image: workers start without network, and the app user can't write a cache
+ENV HF_HOME=/app/.hf
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
+COPY theories/glossary.md theories/glossary.md
 COPY utils utils
 COPY apps apps
 COPY api api
