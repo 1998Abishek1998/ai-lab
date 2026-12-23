@@ -7,6 +7,7 @@ One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 | GET | `/health` | no | Liveness check, for load balancers |
 | POST | `/anomaly` | yes | Flag values that jump away from their recent history |
 | POST | `/classify` | yes | Which digit an 8×8 image shows |
+| POST | `/delivery` | yes | How many minutes a delivery will take |
 
 ## Structure
 
@@ -17,13 +18,13 @@ api/
     config.py           settings from env: API_KEY, body cap, limits, unsure threshold
     security.py         API key check, body size cap, 422 handler that never echoes input
   routes/               URL path, HTTP method, auth. Nothing else
-    health.py  anomaly.py  classify.py
+    health.py  anomaly.py  classify.py  delivery.py
   controllers/          request schema in -> call service -> response schema out
-    anomaly.py  classify.py
+    anomaly.py  classify.py  delivery.py
   services/             the models as the server uses them (weights loaded once)
-    anomaly.py  classifier.py
+    anomaly.py  classifier.py  delivery.py
   schemas/              request and response models: every validation rule lives here
-    common.py  anomaly.py  classify.py
+    common.py  anomaly.py  classify.py  delivery.py
 apps/                   the maths and training, runnable on their own (python3 -m apps.classify)
 tests/test_api.py       calls every endpoint, in-process or against a live server
 ```
@@ -44,6 +45,7 @@ To add an endpoint, e.g. `/search`:
 ```
 pip install -r requirements.txt
 python3 -m apps.classify    # train once: saves apps/classify_weights.npz, which the server loads
+python3 -m apps.train       # train once: saves apps/delivery_weights.npz, which the server loads
 export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
 
 uvicorn api.main:app --reload                                    # dev, http://127.0.0.1:8000
@@ -72,7 +74,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 | Body size cap | Over 32 MB (by `Content-Length`) is refused before parsing | `413` |
 | Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Unknown fields (a typo like `windw`) are errors. Lengths and ranges checked | `422` |
 | No echo | Error messages say which field and why, never repeat the input back | `422` |
-| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify` | `422` |
+| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, one delivery for `/delivery` | `422` |
 
 Not covered by the app, do at the proxy (nginx, a cloud load balancer) in prod:
 - Rate limiting per client.
@@ -173,6 +175,42 @@ curl -X POST https://127.0.0.1:8443/classify \
 
 The net always picks a digit, even for a blank image or a letter. `unsure` is the guard.
 
+## POST /delivery
+
+Predicts minutes with the `3 → 16 → 1` net from `apps/train.py`. The server standardises the inputs with the training mean and std, and turns the output back into minutes, both stored in `apps/delivery_weights.npz`.
+
+### Request body
+
+| Field | Type | Rule |
+|---|---|---|
+| `distance_km` | number | 0.5 to 15 |
+| `traffic` | number | 0 (empty roads) to 1 (jammed) |
+| `hour` | number | 0 up to, not including, 24. `17.5` is 5:30pm |
+
+The ranges are the training data's. Outside them the net would be guessing, so the request is refused with `422`.
+
+### Response
+
+| Field | Type | Meaning |
+|---|---|---|
+| `minutes` | float | Predicted delivery time, 1 decimal |
+
+### Examples
+
+```
+curl -X POST https://127.0.0.1:8443/delivery \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"distance_km": 5, "traffic": 0, "hour": 3}'
+```
+
+| Input | Result | Truth (no noise) |
+|---|---|---|
+| 5 km, empty roads, 3am | `{"minutes": 25.3}` | 25 |
+| 10 km, jammed, 3am | `{"minutes": 69.2}` | 70 |
+| all 400 unseen test trips | RMSE 3.05 min | noise alone is 2 min |
+
+Known gap: rush hour. The training data adds up to 8 min around 8:30 and 17:30. The 16-unit net learns one smooth hump peaking around 13:30 instead, so it is up to 8 min low at both rush peaks and a little high at midday. Distance and traffic are learned well. Fixes to try: more hidden units with longer training (64 units start to find both peaks), or feed the hour as `sin`/`cos` of the time of day.
+
 ## Errors
 
 | Status | When | Body |
@@ -191,6 +229,7 @@ The net always picks a digit, even for a blank image or a letter. `unsure` is th
 | `/anomaly {"values": [1, 2, 3], "windw": 2}` | unknown field: a typo, not silently the default window |
 | `/classify {"pixels": [1, 2]}` | must be exactly 64 values |
 | `/classify` with `true`, `NaN` or a value outside 0..16 | not a finite number in range |
+| `/delivery {"distance_km": 100, "traffic": 0, "hour": 3}` | outside the training range 0.5..15 km |
 
 ## Testing
 

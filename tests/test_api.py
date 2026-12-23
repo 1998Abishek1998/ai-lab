@@ -37,6 +37,7 @@ spike = {"values": [100, 101, 99, 100, 102, 98, 100, 101, 99, 100, 180], "window
 assert post("/anomaly", spike, headers={}).status_code == 401
 assert post("/anomaly", spike, headers={"X-API-Key": "wrong"}).status_code == 401
 assert post("/classify", {"pixels": [0] * 64}, headers={}).status_code == 401
+assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers={}).status_code == 401
 # key is checked before the body is read: junk without a key is 401, not 422
 assert client.post("/anomaly", content="{junk", headers={"Content-Type": "application/json"}).status_code == 401
 print("no key / wrong key: 401")
@@ -101,6 +102,36 @@ r = client.post("/classify", content='{"pixels": [' + "NaN," * 63 + "0]}",
                 headers={**auth, "Content-Type": "application/json"})
 assert r.status_code == 422
 print("bad inputs: 422")
+
+# ---------- /delivery ----------
+def minutes(distance_km, traffic, hour):
+    r = post("/delivery", {"distance_km": distance_km, "traffic": traffic, "hour": hour})
+    assert r.status_code == 200, r.text
+    return r.json()["minutes"]
+
+# truth without noise: 10 + 3 * km * (1 + traffic) + 8 * rush-hour bump
+quiet = minutes(5, 0, 3)              # 10 + 15 + 0 = 25
+jammed = minutes(10, 1, 3)            # 10 + 60 + 0 = 70
+print(f"delivery, 5 km empty roads at 3am: {quiet} min (truth 25)")
+print(f"delivery, 10 km jammed at 3am: {jammed} min (truth 70)")
+assert abs(quiet - 25) < 3 and abs(jammed - 70) < 3
+assert minutes(12, 0.5, 3) > minutes(4, 0.5, 3)          # longer trip, more time
+assert minutes(8, 1, 3) > minutes(8, 0, 3)               # more traffic, more time
+# not checked: rush hour. The 16-unit net learns one smooth midday hump and misses
+# both 8:30 and 17:30 peaks (up to 8 min low there). See theories/api.md.
+
+for bad in (
+    {"distance_km": 5, "traffic": 0},                      # missing field
+    {"distance_km": 0, "traffic": 0, "hour": 3},           # below training range
+    {"distance_km": 100, "traffic": 0, "hour": 3},         # above training range
+    {"distance_km": 5, "traffic": 1.5, "hour": 3},
+    {"distance_km": 5, "traffic": 0, "hour": 24},
+    {"distance_km": "5", "traffic": 0, "hour": 3},         # string
+    {"distance_km": 5, "traffic": True, "hour": 3},        # bool
+    {"distance_km": 5, "traffic": 0, "hour": 3, "tip": 2}, # unknown field
+):
+    assert post("/delivery", bad).status_code == 422, bad
+print("delivery bad inputs: 422")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})
