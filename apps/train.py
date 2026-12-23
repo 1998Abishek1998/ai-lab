@@ -1,6 +1,6 @@
 """Delivery-time net: 3 -> 16 -> 1, relu hidden layer, MSE loss, trained from scratch.
 
-Run:  python3 -m apps.train
+Run:  python3 -m apps.train   (also saves apps/delivery_weights.npz for the API)
 Data: simulated deliveries (distance, traffic, hour of day) -> minutes.
 """
 from pathlib import Path
@@ -85,6 +85,31 @@ def train(X, y, X_test, y_test, hidden=16, lr=0.05, steps=3000, seed=0):
 
 
 # ============================================================
+# Part 4: saving and serving
+# ============================================================
+# The model is the 81 parameters plus the scaling stats: raw inputs must be
+# standardised with the train mean/std, and outputs turned back into minutes.
+
+WEIGHTS = Path(__file__).with_name("delivery_weights.npz")
+
+
+def save(model, path=WEIGHTS):
+    np.savez(path, **model)
+
+
+def load(path=WEIGHTS):
+    """Trained model. Train once with `python3 -m apps.train`, then serve from this file."""
+    with np.load(path) as f:
+        return {k: f[k] for k in f.files}
+
+
+def predict_minutes(model, X):
+    """Raw (n, 3) rows of [distance km, traffic 0..1, hour 0..24) -> (n,) minutes."""
+    Z, _ = forward(model, (X - model["mu"]) / model["sd"])
+    return Z[:, 0] * model["y_sd"] + model["y_mu"]
+
+
+# ============================================================
 # Demo and checks
 # ============================================================
 
@@ -143,4 +168,11 @@ if __name__ == "__main__":
     out = Path(__file__).resolve().parent.parent / "assests" / "train_loss.png"
     fig.savefig(out, dpi=120)
     print(f"saved {out.name}")
+
+    # only a model that passed the checks gets saved for serving
+    save({**p, "mu": mu, "sd": sd, "y_mu": y_mu, "y_sd": y_sd})
+    X_raw = X_test * sd + mu
+    served = predict_minutes(load(), X_raw)
+    assert np.allclose(served, forward(p, X_test)[0][:, 0] * y_sd + y_mu)
+    print(f"saved {WEIGHTS.name}")
     print("ok")
