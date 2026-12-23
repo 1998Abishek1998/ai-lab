@@ -40,6 +40,7 @@ assert post("/classify", {"pixels": [0] * 64}, headers={}).status_code == 401
 assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers={}).status_code == 401
 assert post("/delivery/batch", {"deliveries": []}, headers={}).status_code == 401
 assert post("/classify/batch", {"images": []}, headers={}).status_code == 401
+assert post("/search", {"question": "angle"}, headers={}).status_code == 401
 # key is checked before the body is read: junk without a key is 401, not 422
 assert client.post("/anomaly", content="{junk", headers={"Content-Type": "application/json"}).status_code == 401
 print("no key / wrong key: 401")
@@ -175,6 +176,41 @@ if not url:
     post("/classify", {"pixels": X_test[0].tolist()})
     assert classifier._cached_proba.cache_info().hits == hits + 1
     print("cache: repeat requests hit the lru_cache")
+
+# ---------- /search ----------
+def terms(question, k=5):
+    r = post("/search", {"question": question, "k": k})
+    assert r.status_code == 200, r.text
+    return [h["term"] for h in r.json()["results"]]
+
+top = terms("how do I measure angle between vectors")
+print("search, angle between vectors:", top)
+assert "Cosine similarity" in top[:3]
+assert terms("why is my test score much worse than train")[0] == "Overfitting"
+assert len(terms("softmax", k=1)) == 1 and len(terms("softmax", k=20)) == 20
+assert terms("softmax", k=3) == terms("softmax", k=20)[:3]    # one cached top-20, sliced
+hit = post("/search", {"question": "  chain rule  ", "k": 1}).json()["results"][0]
+assert hit["term"] == "Chain rule" and hit["section"] == "Chain rule and backprop" and hit["text"].startswith("**Chain rule**")
+
+for bad in (
+    {"question": ""},
+    {"question": "   "},                     # only spaces
+    {"question": "x" * 501},                 # over MAX_QUESTION
+    {"question": "angle", "k": 0},
+    {"question": "angle", "k": 21},          # over MAX_K
+    {"question": 42},                        # not a string
+    {"question": ["angle"]},
+    {"question": "angle", "top": 3},         # unknown field
+):
+    assert post("/search", bad).status_code == 422, bad
+print("search bad inputs: 422")
+
+if not url:
+    from api.services import search as search_service
+    hits = search_service._top.cache_info().hits
+    terms("what is a gradient"), terms("what is a gradient", k=2)
+    assert search_service._top.cache_info().hits == hits + 1
+    print("search cache: repeat question, any k, hits the lru_cache")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})

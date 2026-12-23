@@ -47,18 +47,22 @@ def normalise_rows(M):
 class Index:
     def __init__(self, path=GLOSSARY, model_name=MODEL):
         from sentence_transformers import SentenceTransformer  # slow import, only when building
-        self.model = SentenceTransformer(model_name)
+        try:
+            # from the local cache, no network: a server must start even when the Hub is down
+            self.model = SentenceTransformer(model_name, local_files_only=True)
+        except OSError:
+            self.model = SentenceTransformer(model_name)          # first run: download once
         self.entries = entries(path.read_text())
         # section in front: "Vectors. Angle: ..." helps short entries that lean on their heading
         texts = [f"{s}. {e}" for s, _, e in self.entries]
         self.M = normalise_rows(self.model.encode(texts))
 
     def search(self, question, k=5):
-        """Top-k [(score, term, entry)] for a question, best first."""
+        """Top-k [(score, section, term, entry)] for a question, best first."""
         q = self.model.encode([question])[0]
         scores = self.M @ (q / np.linalg.norm(q))
         top = np.argsort(-scores)[:k]
-        return [(float(scores[i]), self.entries[i][1], self.entries[i][2]) for i in top]
+        return [(float(scores[i]), *self.entries[i]) for i in top]
 
 
 # ============================================================
@@ -66,7 +70,7 @@ class Index:
 # ============================================================
 
 def show(results):
-    for score, term, _ in results:
+    for score, _, term, _ in results:
         print(f"  {score:.3f}  {term}")
 
 
@@ -105,5 +109,5 @@ if __name__ == "__main__":
         results = index.search(question)
         print(question)
         show(results)
-        assert want in [t for _, t, _ in results[:3]], f"{want!r} not in top 3"
+        assert want in [t for _, _, t, _ in results[:3]], f"{want!r} not in top 3"
     print("ok")
