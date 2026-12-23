@@ -84,7 +84,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 | Body size cap | Over 32 MB (by `Content-Length`) is refused before parsing | `413` |
 | Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Unknown fields (a typo like `windw`) are errors. Lengths and ranges checked | `422` |
 | No echo | Error messages say which field and why, never repeat the input back | `422` |
-| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, at most 1,000 rows for the `/batch` endpoints | `422` |
+| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, at most 1,000 rows for the `/batch` endpoints, at most 500 characters and 20 results for `/search` | `422` |
 
 | Load shedding | uvicorn `--limit-concurrency 200` per worker (in the Dockerfile): past that, `503` at once instead of a growing queue | `503` |
 | Worker recycling | `--limit-max-requests 100000` with jitter: each worker restarts after ~100k requests, one at a time, so a slow leak can't build up. 0 of 4,000 requests failed across 6 restarts | none |
@@ -225,6 +225,48 @@ curl -X POST https://127.0.0.1:8443/delivery \
 
 Known gap: rush hour. The training data adds up to 8 min around 8:30 and 17:30. The 16-unit net learns one smooth hump peaking around 13:30 instead, so it is up to 8 min low at both rush peaks and a little high at midday. Distance and traffic are learned well. Fixes to try: more hidden units with longer training (64 units start to find both peaks), or feed the hour as `sin`/`cos` of the time of day.
 
+## POST /search
+
+Semantic search over `theories/glossary.md` with `apps/search.py`. Each glossary entry is embedded once at startup (sentence-transformers `all-MiniLM-L6-v2`, runs locally) and stored as a unit-length row of `M`. A question is embedded the same way, and `M @ q` gives one cosine per entry.
+
+### Request body
+
+| Field | Type | Default | Rule |
+|---|---|---|---|
+| `question` | string | required | 1 to 500 characters after trimming spaces. Only spaces counts as empty |
+| `k` | int | `5` | 1 to 20: how many entries to return |
+
+### Response
+
+| Field | Type | Meaning |
+|---|---|---|
+| `results` | list of hits | Best first, `k` of them |
+| `results[].term` | string | Glossary term, e.g. `"Chain rule"` |
+| `results[].section` | string | Glossary heading it sits under |
+| `results[].score` | float | Cosine, -1..1. Ranks entries for this question only, don't compare scores across questions |
+| `results[].text` | string | The whole entry, markdown, with its example and formula lines |
+
+### Examples
+
+```
+curl -X POST https://127.0.0.1:8443/search \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"question": "how do I measure angle between vectors", "k": 3}'
+```
+
+| Question | Top 3 (score) |
+|---|---|
+| how do I measure angle between vectors | Angle 0.70, Euclidean distance 0.51, Cosine similarity 0.50 |
+| why is my test score much worse than train | Overfitting 0.53, Data leakage 0.46, Learning rate 0.39 |
+| `chain rule`, `k: 1` | Chain rule 0.52, section "Chain rule and backprop" |
+| what is the weather in Paris | Noise floor 0.15, Sigmoid 0.14, Vanishing gradient 0.14 |
+
+Search always returns `k` entries, even for an off-topic question. Low scores (below about 0.3) mean nothing in the glossary matches.
+
+### Performance
+
+Startup loads the model (~90 MB) and embeds every entry, a few seconds per worker. A request is one question embedding (milliseconds) plus one small matmul. Each worker keeps an `lru_cache` of the top 20 for 10,000 recent questions, so a repeat question with any `k` skips the model. The glossary is read at startup: restart the server after editing it.
+
 ## Batch endpoints
 
 `POST /classify/batch` and `POST /delivery/batch` run up to 1,000 rows through one matmul. Same validation per row as the single endpoints, and one bad row fails the whole batch with `422`, so results always line up with the request. Results come back in request order.
@@ -270,12 +312,55 @@ A request costs about 370 µs, almost all of it HTTP, JSON and validation. The m
 | `/classify` with `true`, `NaN` or a value outside 0..16 | not a finite number in range |
 | `/delivery {"distance_km": 100, "traffic": 0, "hour": 3}` | outside the training range 0.5..15 km |
 | `/delivery/batch` with 1,001 rows, or an empty list | 1 to 1,000 rows |
+| `/search {"question": "   "}` | empty after trimming spaces |
+| `/search {"question": "angle", "k": 21}` | k must be 1 to 20 |
+| `/search {"question": 42}` | not a string |
 
 ## Testing
+
+Three ways, from least to most effort:
+
+| How | Command | Good for |
+|---|---|---|
+| Automated test | `python3 -m tests.test_api` | Every endpoint, every rule, in one run. Run before every commit |
+| Swagger page | open `/docs`, click "Authorize", paste the key, "Try it out" | Poking one endpoint by hand |
+| curl | the examples under each endpoint above | Scripts, and checking a deployed server |
 
 ```
 python3 -m tests.test_api                                       # in-process, no server needed
 API_URL=https://127.0.0.1:8443 API_KEY=$API_KEY API_CA=cert.pem python3 -m tests.test_api # live server
 ```
 
-`API_CA` is only for a self-signed certificate. The test calls every endpoint with good inputs, bad inputs, no key and a wrong key, an oversized body, and a 1,000,000-value request. Prints `ok`.
+`API_CA` is only for a self-signed certificate. Prints `ok` when every check passes. The in-process run also checks the caches; against a live server those checks are skipped.
+
+### What data to test with
+
+Each endpoint is tested with data where the right answer is known in advance. Without a known answer a test only proves the server replied.
+
+| Endpoint | Test data | Where it comes from | Why the answer is known |
+|---|---|---|---|
+| `/anomaly` | Steady values around 100 with one spike or drop injected | Written by hand in the test, plus 1,000,000 `random.gauss(100, 10)` values with one `+200` | The injected point is the only one that should be flagged |
+| `/classify` | The 360 test images of sklearn's digits | `sklearn.datasets.load_digits`, split with `apps.classify.split`, so the model never saw them | Each image has its label |
+| `/delivery` | Hand-picked trips at 3am | The data formula in `apps/train.py` without noise: `10 + 3 × km × (1 + traffic)` | 5 km empty roads is 25 min, 10 km jammed is 70 min |
+| `/search` | Questions worded differently from the entry they should find | Written by hand against `theories/glossary.md` | "angle between vectors" should find Cosine similarity, without sharing its words |
+
+### Kinds of test cases
+
+For each endpoint, cover all five:
+
+| Kind | What it checks | Example |
+|---|---|---|
+| Good input, known answer | The model is right | A spike at index 10 is flagged; a 5 km trip at 3am is ~25 min |
+| Direction | The model behaves sensibly where exact answers are fuzzy | Longer trip means more minutes; more traffic means more minutes |
+| Edge of the allowed range | Limits are where the docs say | `k: 1` and `k: 20` work; `distance_km: 0.5` and `15` work |
+| Bad input | Validation refuses it with `422` | Wrong type, wrong length, out of range, `NaN`, unknown field, `k: 21` |
+| Abuse | Security holds | No key or a wrong key gives `401`; a 33 MB body gives `413`; 1,000,000 values still answer in about 1s |
+
+Batch endpoints get one more check: the batch answer must equal the single-endpoint answers, row by row.
+
+### Testing with your own data
+
+- **`/anomaly`**: any time series. Export a column (latency, sales per day, sensor readings) as a JSON list of numbers. Start with `window` about the length of one normal cycle (60 for per-minute data with hourly patterns), then lower `k` if real incidents are missed, raise it if normal noise is flagged.
+- **`/classify`**: only 8×8 images, 0..16, ink high, digit centred. A photo or a 28×28 MNIST image has to be converted first, or the answers are meaningless. Check `unsure` on anything that isn't a clean digit.
+- **`/delivery`**: only trips inside the training ranges (0.5 to 15 km, traffic 0 to 1). It's trained on synthetic data, so compare against the formula above, not against real deliveries.
+- **`/search`**: questions in your own words. Add a new entry to `theories/glossary.md`, restart, and check that a question about it finds it in the top 3. If a question finds the wrong entry, add it to the `checks` in `apps/search.py` so it stays fixed.
