@@ -1,0 +1,9 @@
+.git
+.venv
+**/__pycache__
+.ipynb_checkpoints
+*.pem
+assests
+theories
+contexts
+tests
