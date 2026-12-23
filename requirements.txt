@@ -3,4 +3,5 @@ matplotlib
 fastapi
 uvicorn[standard]
 httpx  # only for test_api.py
+sentence-transformers  # embeddings for apps/search.py (pulls in torch), not the server
 scikit-learn  # digits dataset: training (apps/classify.py) and test_api.py, not the server

@@ -18,6 +18,7 @@ pip install -r requirements.txt  # first time only
 | `utils/` | The maths: vectors, matrices, gradients, chain rule, distributions, delivery times, softmax | `python3 -m utils.vectors` (any file) |
 | `apps/anomaly.py` | Rolling z-score anomaly detection | `python3 -m apps.anomaly` |
 | `apps/train.py` | Delivery-time net, `3 → 16 → 1` regression from scratch, test RMSE 3.05 min, saves a loss plot | `python3 -m apps.train` (also saves the model) |
+| `apps/search.py` | Semantic search over the glossary: local embeddings, normalise once, `M @ q`, top-k | `python3 -m apps.search "your question"` |
 | `apps/classify.py` | Digit classifier, `64 → 32 → 10` net from scratch, 98.3% test accuracy | `python3 -m apps.classify` (also saves the model) |
 | `api/` | One FastAPI server for the apps, behind an API key. Batch endpoints, cache, load shedding | see below |
 | `Dockerfile` | Serving image: API plus trained weights, production uvicorn flags | `docker build -t ai-lab .` |

@@ -14,6 +14,7 @@ Every term used in the Python files and the API: what it means, then a small exa
 10. [Classifier](#10-classifier) (`apps/classify.py`)
 11. [Serving a model over an API](#11-serving-a-model-over-an-api) (`api/`)
 12. [Delivery-time net](#12-delivery-time-net) (`apps/train.py`)
+13. [Semantic search](#13-semantic-search) (`apps/search.py`)
 
 ## 1. Vectors
 
@@ -492,3 +493,26 @@ The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
 
 **Generalisation gap**: test loss minus train loss. A small gap means the net learned the pattern, not just the training rows.
 - Example: `0.022 - 0.022 ≈ 0`. The script fails if the gap is above `0.05`.
+
+## 13. Semantic search
+
+**Keyword search**: match the words of the question against the words of the text. It misses answers that use different words.
+- Example: "how do I measure angle between vectors" shares no word with the Cosine similarity entry, which says "directions" and "perpendicular".
+
+**Semantic search** (`Index.search`): embed the question and every entry with the same model, then return the entries whose embeddings point the closest way. Meaning counts, not shared words.
+- Example: the angle question returns Angle, Euclidean distance and Cosine similarity as the top 3.
+
+**Sentence embedding model**: a trained net that turns a whole sentence into one vector. `all-MiniLM-L6-v2` gives 384 numbers per text and runs locally.
+- Example: each glossary entry becomes one row of `M`, so `k` entries give shape `(k, 384)`.
+
+**Chunking** (`entries`): splitting a document into the pieces that get one embedding each. Too big blurs topics together, and too small loses context.
+- Example: one chunk per bold term, with its example lines, and its section name in front (`"Vectors. **Angle** ..."`).
+
+**Normalise once** (`normalise_rows`): divide every row of `M` by its length when building the index. Then each cosine is a plain dot product, and one `M @ q` scores every entry.
+- Example: row `[3, 4]` becomes `[0.6, 0.8]`. Against the unit query `[1, 0]`, `M @ q` gives `0.6`, the same as the full cosine formula.
+
+**Top-k**: the `k` best scores, best first.
+- Example: scores `[0.2, 0.9, 0.5]` with `k = 2` return entries 1 and 2, in that order.
+
+**Similarity score**: the cosine between question and entry. It ranks entries for one question, but a score of 0.5 doesn't mean the same thing for every question.
+- Example: the overfitting question's best match scores 0.53, and the softmax question's best match scores 0.36. Both are right.
