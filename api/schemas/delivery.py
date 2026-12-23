@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 
+from api.core.config import MAX_BATCH
 from api.schemas.common import STRICT
 
 
@@ -14,3 +15,13 @@ class DeliveryIn(BaseModel):
 
 class DeliveryOut(BaseModel):
     minutes: float
+
+
+class DeliveryBatchIn(BaseModel):
+    deliveries: list[DeliveryIn] = Field(min_length=1, max_length=MAX_BATCH)
+
+    model_config = STRICT
+
+
+class DeliveryBatchOut(BaseModel):
+    minutes: list[float]  # same order as the request

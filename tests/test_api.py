@@ -38,6 +38,8 @@ assert post("/anomaly", spike, headers={}).status_code == 401
 assert post("/anomaly", spike, headers={"X-API-Key": "wrong"}).status_code == 401
 assert post("/classify", {"pixels": [0] * 64}, headers={}).status_code == 401
 assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers={}).status_code == 401
+assert post("/delivery/batch", {"deliveries": []}, headers={}).status_code == 401
+assert post("/classify/batch", {"images": []}, headers={}).status_code == 401
 # key is checked before the body is read: junk without a key is 401, not 422
 assert client.post("/anomaly", content="{junk", headers={"Content-Type": "application/json"}).status_code == 401
 print("no key / wrong key: 401")
@@ -103,6 +105,22 @@ r = client.post("/classify", content='{"pixels": [' + "NaN," * 63 + "0]}",
 assert r.status_code == 422
 print("bad inputs: 422")
 
+# /classify/batch: all unseen digits in one call, same answers as one by one
+r = post("/classify/batch", {"images": X_test.tolist()})
+assert r.status_code == 200, r.text
+results = r.json()["results"]
+assert len(results) == len(y_test)
+assert sum(o["digit"] == y for o, y in zip(results, y_test)) == right
+for pixels, o in list(zip(X_test, results))[:5]:
+    assert post("/classify", {"pixels": pixels.tolist()}).json() == o
+print(f"classify/batch, {len(results)} images in one call: same answers as one by one")
+for bad in (
+    {"images": []},                          # empty
+    {"images": [[0] * 64] * 1001},           # over MAX_BATCH
+    {"images": [[0] * 64, [0] * 63]},        # one bad image fails the whole batch
+):
+    assert post("/classify/batch", bad).status_code == 422
+
 # ---------- /delivery ----------
 def minutes(distance_km, traffic, hour):
     r = post("/delivery", {"distance_km": distance_km, "traffic": traffic, "hour": hour})
@@ -132,6 +150,31 @@ for bad in (
 ):
     assert post("/delivery", bad).status_code == 422, bad
 print("delivery bad inputs: 422")
+
+# /delivery/batch: same answers as one by one, in request order
+trips = [{"distance_km": float(km), "traffic": t, "hour": h} for km in (1, 5, 15) for t in (0, 1) for h in (3, 17.5)]
+r = post("/delivery/batch", {"deliveries": trips})
+assert r.status_code == 200, r.text
+assert r.json()["minutes"] == [minutes(**t) for t in trips]
+print(f"delivery/batch, {len(trips)} trips in one call: same answers as one by one")
+for bad in (
+    {"deliveries": []},
+    {"deliveries": [trips[0]] * 1001},
+    {"deliveries": [trips[0], {"distance_km": 99, "traffic": 0, "hour": 3}]},
+    {"deliveries": trips[0]},                # an object, not a list
+):
+    assert post("/delivery/batch", bad).status_code == 422, bad
+
+# cache: a repeat request is answered from the worker's lru_cache (in-process only)
+if not url:
+    from api.services import classifier, delivery
+    hits = delivery.predict_minutes.cache_info().hits
+    minutes(7, 0.2, 11), minutes(7, 0.2, 11)
+    assert delivery.predict_minutes.cache_info().hits == hits + 1
+    hits = classifier._cached_proba.cache_info().hits
+    post("/classify", {"pixels": X_test[0].tolist()})
+    assert classifier._cached_proba.cache_info().hits == hits + 1
+    print("cache: repeat requests hit the lru_cache")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})

@@ -19,7 +19,8 @@ pip install -r requirements.txt  # first time only
 | `apps/anomaly.py` | Rolling z-score anomaly detection | `python3 -m apps.anomaly` |
 | `apps/train.py` | Delivery-time net, `3 → 16 → 1` regression from scratch, test RMSE 3.05 min, saves a loss plot | `python3 -m apps.train` (also saves the model) |
 | `apps/classify.py` | Digit classifier, `64 → 32 → 10` net from scratch, 98.3% test accuracy | `python3 -m apps.classify` (also saves the model) |
-| `api/` | One FastAPI server for the apps, behind an API key | see below |
+| `api/` | One FastAPI server for the apps, behind an API key. Batch endpoints, cache, load shedding | see below |
+| `Dockerfile` | Serving image: API plus trained weights, production uvicorn flags | `docker build -t ai-lab .` |
 | `tests/test_api.py` | Calls every endpoint with good, bad and unauthorised inputs | `python3 -m tests.test_api` |
 
 ## API
@@ -31,6 +32,8 @@ export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
 uvicorn api.main:app --reload  # docs at http://127.0.0.1:8000/docs
 python3 -m tests.test_api      # prints ok
 ```
+
+Scaling numbers and what to batch: [theories/api.md](theories/api.md#scaling).
 
 ## Docs
 

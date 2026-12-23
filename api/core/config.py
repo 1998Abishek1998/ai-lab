@@ -17,3 +17,10 @@ MAX_VALUES = 1_000_000
 
 # /classify: top probability under this means "send to a person, don't trust it"
 UNSURE_BELOW = 0.9
+
+# /delivery/batch, /classify/batch: rows per request. 1,000 images is 64,000 numbers, about 300 KB
+MAX_BATCH = 1_000
+
+# lru_cache size for single predictions, per worker process (not shared: a network cache
+# like Redis costs ~100x more per lookup than the 5-10 us forward pass it would save)
+CACHE_SIZE = 10_000

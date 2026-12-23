@@ -7,7 +7,9 @@ One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 | GET | `/health` | no | Liveness check, for load balancers |
 | POST | `/anomaly` | yes | Flag values that jump away from their recent history |
 | POST | `/classify` | yes | Which digit an 8×8 image shows |
+| POST | `/classify/batch` | yes | Up to 1,000 images in one call |
 | POST | `/delivery` | yes | How many minutes a delivery will take |
+| POST | `/delivery/batch` | yes | Up to 1,000 deliveries in one call |
 
 ## Structure
 
@@ -15,7 +17,7 @@ One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 api/
   main.py               builds the app: middleware, error handler, routers
   core/
-    config.py           settings from env: API_KEY, body cap, limits, unsure threshold
+    config.py           settings from env: API_KEY, body cap, limits, batch cap, cache size, unsure threshold
     security.py         API key check, body size cap, 422 handler that never echoes input
   routes/               URL path, HTTP method, auth. Nothing else
     health.py  anomaly.py  classify.py  delivery.py
@@ -55,6 +57,13 @@ uvicorn api.main:app --workers 4 --host 0.0.0.0 \
 
 Interactive docs: http://127.0.0.1:8000/docs. Click "Authorize" and paste the key.
 
+In a container (weights are copied in, so train first):
+
+```
+docker build -t ai-lab .
+docker run -p 8000:8000 -e API_KEY=$API_KEY -e WORKERS=8 ai-lab
+```
+
 For a local HTTPS test, a self-signed certificate:
 
 ```
@@ -74,7 +83,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 | Body size cap | Over 32 MB (by `Content-Length`) is refused before parsing | `413` |
 | Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Unknown fields (a typo like `windw`) are errors. Lengths and ranges checked | `422` |
 | No echo | Error messages say which field and why, never repeat the input back | `422` |
-| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, one delivery for `/delivery` | `422` |
+| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, at most 1,000 rows for the `/batch` endpoints | `422` |
+
+| Load shedding | uvicorn `--limit-concurrency 200` per worker (in the Dockerfile): past that, `503` at once instead of a growing queue | `503` |
+| Worker recycling | `--limit-max-requests 100000` with jitter: each worker restarts after ~100k requests, one at a time, so a slow leak can't build up. 0 of 4,000 requests failed across 6 restarts | none |
+| Graceful stop | `--timeout-graceful-shutdown 20`, and `exec` in the Dockerfile so `docker stop` reaches uvicorn | in-flight requests finish |
 
 Not covered by the app, do at the proxy (nginx, a cloud load balancer) in prod:
 - Rate limiting per client.
@@ -211,11 +224,36 @@ curl -X POST https://127.0.0.1:8443/delivery \
 
 Known gap: rush hour. The training data adds up to 8 min around 8:30 and 17:30. The 16-unit net learns one smooth hump peaking around 13:30 instead, so it is up to 8 min low at both rush peaks and a little high at midday. Distance and traffic are learned well. Fixes to try: more hidden units with longer training (64 units start to find both peaks), or feed the hour as `sin`/`cos` of the time of day.
 
+## Batch endpoints
+
+`POST /classify/batch` and `POST /delivery/batch` run up to 1,000 rows through one matmul. Same validation per row as the single endpoints, and one bad row fails the whole batch with `422`, so results always line up with the request. Results come back in request order.
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `/classify/batch` | `{"images": [[64 pixels], ...]}` | `{"results": [<same as /classify>, ...]}` |
+| `/delivery/batch` | `{"deliveries": [{"distance_km": 5, "traffic": 0, "hour": 3}, ...]}` | `{"minutes": [25.3, ...]}` |
+
+## Scaling
+
+Measured on 8 cores, `ab -c 50`:
+
+| Setup | Requests/s | Predictions/s |
+|---|---|---|
+| `/delivery`, 1 worker | 2,700 | 2,700 |
+| `/delivery`, 4 workers | 5,500 | 5,500 |
+| `/delivery/batch` of 1,000, 4 workers | 1,200 | 1,200,000 |
+
+A request costs about 370 µs, almost all of it HTTP, JSON and validation. The model itself takes 5 µs (`/delivery`) to 9 µs (`/classify`). So:
+- **Batch first.** Sending 1,000 rows per call is about 200× the throughput of 1,000 calls.
+- **Then workers.** `--workers` (env `WORKERS` in Docker) about one per core. Every worker loads its own copy of the weights (a few KB), and nothing is shared, so more containers behind a load balancer scale the same way.
+- **The cache is small.** `/delivery` and `/classify` keep an `lru_cache` of 10,000 recent inputs per worker. A repeat input skips the forward pass, which saves at most about 2%. A shared cache such as Redis would cost a network round trip (~100 µs+) to save 5–9 µs, so there isn't one. The batch endpoints skip the cache: one matmul is cheaper than 1,000 lookups.
+
 ## Errors
 
 | Status | When | Body |
 |---|---|---|
 | `401` | `X-API-Key` missing or wrong | `{"detail": "missing or wrong X-API-Key"}` |
+| `503` | the worker already has 200 open connections | `Service Unavailable`, retry with backoff |
 | `413` | body over 32 MB | `{"detail": "body too large"}` |
 | `422` | input fails validation | `{"detail": [{"loc": [...], "msg": "..."}]}`, at most 10 errors |
 
@@ -230,6 +268,7 @@ Known gap: rush hour. The training data adds up to 8 min around 8:30 and 17:30. 
 | `/classify {"pixels": [1, 2]}` | must be exactly 64 values |
 | `/classify` with `true`, `NaN` or a value outside 0..16 | not a finite number in range |
 | `/delivery {"distance_km": 100, "traffic": 0, "hour": 3}` | outside the training range 0.5..15 km |
+| `/delivery/batch` with 1,001 rows, or an empty list | 1 to 1,000 rows |
 
 ## Testing
 
