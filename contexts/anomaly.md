@@ -37,7 +37,7 @@ Rolling sums: the sum over `x[i-w:i]` is `c[i] - c[i-w]`, where `c = cumsum(x)`.
 - Through the API: 1M values in about 1.1s. JSON parsing is now the bottleneck, not the maths.
 - Two traps:
   - `mean(x²) - mean(x)²` loses precision when values are big and close together (`1e9 ± 1`). The fix is to subtract the overall mean first. The check covers this with a `1e9` offset.
-  - Floats never give `std == 0` exactly, so "flat" means std below 0.01% of the data's range.
+  - Floats never give `std == 0` exactly, so "flat" means std within the rounding error of the running sums at that point. It used to be "below 0.01% of the data's range", but then one huge glitch (1e4 in a 20 ± 0.01 series) made every quiet window look flat, and a 50σ spike elsewhere went unflagged. Now correct up to a glitch 1,000,000× the noise; past ~1e7× the glitch's square swamps the running sums (fix: restart the sums in chunks).
 
 ## Learned
 

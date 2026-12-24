@@ -18,6 +18,9 @@ def zscores(xs, window):
     O(n) with rolling sums: sum over x[i-w:i] = c[i] - c[i-w], where c is the
     cumulative sum. var = mean(x^2) - mean(x)^2."""
     x = np.asarray(xs, dtype=float)
+    if not np.isfinite(x).all():
+        # NaN makes every z NaN, and NaN > k is False: nothing flagged, silently
+        raise ValueError("values must be finite numbers")
     z = np.zeros(len(x))
     if len(x):
         # scale into [-1, 1] by a power of 2 (exact, no rounding). Values past
@@ -39,11 +42,18 @@ def zscores(xs, window):
     sigma = np.sqrt(var)
     cur = x[window:]
 
-    # flat history: float rounding leaves sigma tiny, not exactly 0, so
-    # "flat" means sigma below 0.01% of the data's overall range.
-    # ponytail: cumsum rounding grows like sqrt(n), fine to ~1e8 points;
-    # past that, recompute the sums in chunks.
-    tol = 1e-4 * spread
+    # flat history: float rounding leaves sigma tiny, not exactly 0. "Flat"
+    # means sigma is within the rounding error of the running sums at this
+    # point: about eps * c2[i] per subtraction, growing like sqrt(i) over the
+    # cumsum, x16 margin. Not a share of the global range: one huge glitch
+    # would make every quiet window "flat" and hide real spikes everywhere.
+    # ponytail: a huge value stays in c2 forever, so later windows can only
+    # resolve stds above ~1e-7 x that value. Checked: correct up to a glitch
+    # 1e6 x the noise, wrong past ~1e7. Restart the sums every `window`
+    # points (and centre per block) if data has glitches that big.
+    eps = np.finfo(float).eps
+    var_tol = 16 * eps * np.sqrt(np.arange(window, len(x))) * c2[window:-1] / window
+    tol = np.sqrt(var_tol)
     flat = sigma <= tol
     diff = cur - mu
     z[window:] = np.where(
@@ -92,6 +102,14 @@ def simulate_latency(n, spikes, mu=100, sigma=10, jump=80):
 # Demo and checks
 # ============================================================
 
+def raises(err, fn, *args):
+    try:
+        fn(*args)
+    except err:
+        return True
+    return False
+
+
 if __name__ == "__main__":
     random.seed(0)
 
@@ -114,6 +132,14 @@ if __name__ == "__main__":
 
     assert caught == spikes, "every spike must be flagged"
     assert false_rate < 0.01, "normal noise must rarely be flagged"
+
+    # one giant glitch must not hide normal spikes elsewhere (it did when
+    # "flat" was a share of the whole series' range)
+    quiet = [20 + random.gauss(0, 0.01) for _ in range(1000)]
+    quiet[300] += 0.5
+    quiet[900] = 1e4
+    assert 300 in flag(quiet) and 900 in flag(quiet)
+    assert raises(ValueError, flag, [1, 2, float("nan"), 4], 2)
 
     # huge values: squares would overflow without scaling, the spike must still show
     assert flag([1e200] * 60 + [1.5e200], window=50) == [60]
