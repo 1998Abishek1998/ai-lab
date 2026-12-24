@@ -28,3 +28,6 @@ CACHE_SIZE = 10_000
 # /search: longest question in characters, and most results per request
 MAX_QUESTION = 500
 MAX_K = 20
+
+# /recommend, /recommend/similar: most items per request
+MAX_ITEMS = 50

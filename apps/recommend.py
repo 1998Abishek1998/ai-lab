@@ -7,11 +7,14 @@ Ratings are stored sparse, as three arrays (user, item, rating), one entry per
 known rating. Cost per step is O(ratings * k), never O(users * items).
 """
 import time
+from pathlib import Path
 
 import numpy as np
 
 from utils.gradients import numerical_gradient
 from utils.matrices import cosine_all
+
+WEIGHTS = Path(__file__).resolve().parent / "recommend_weights.npz"
 
 
 # ============================================================
@@ -126,21 +129,33 @@ def train(train_data, val_data, n_users, n_items, k=8, lam=0.05, lr=0.02, steps=
 # Part 3: use it
 # ============================================================
 
-def recommend(p, mu, seen, user, n=10):
-    """Top-n items the user hasn't rated, best predicted first.
-    A user with no ratings has U[user] near 0 and bu = 0, so this falls back to
-    the best items overall (mu + bi): cold start handled by the biases."""
-    scores = mu + p["bi"] + p["V"] @ p["U"][user]  # bu is the same for every item, skip it
+def top_n(scores, n):
+    """[(index, score)] of the n highest finite scores, best first.
+    argpartition is O(items), then only the n winners get sorted."""
+    n = min(n, int(np.isfinite(scores).sum()))     # fewer left than asked: return what there is
+    if n == 0:
+        return []
+    top = np.argpartition(-scores, n - 1)[:n]
+    top = top[np.argsort(-scores[top])]
+    return [(int(i), float(scores[i])) for i in top]
+
+
+def recommend(p, mu, seen, user=None, n=10):
+    """[(item, predicted rating)] for the top-n items the user hasn't rated, best first.
+    user=None is a new user with no ratings: no taste vector and no bias yet, so
+    this falls back to the best items overall (mu + bi). Cold start, from the biases."""
+    scores = mu + p["bi"]
+    if user is not None:
+        scores = scores + p["bu"][user] + p["V"] @ p["U"][user]
     scores[list(seen)] = -np.inf
-    top = np.argpartition(-scores, n)[:n]           # O(items), then sort only the n winners
-    return top[np.argsort(-scores[top])].tolist()
+    return top_n(scores, n)
 
 
 def similar(p, item, n=5):
-    """Items whose V row points the same way: cosine between rows of V."""
+    """[(item, cosine)] whose V row points the same way, best first."""
     scores = cosine_all(p["V"], p["V"][item])
     scores[item] = -np.inf                          # not itself
-    return np.argsort(-scores)[:n].tolist()
+    return top_n(scores, n)
 
 
 def seen_by_user(data, n_users):
@@ -149,6 +164,21 @@ def seen_by_user(data, n_users):
     for u, i in zip(data[0].tolist(), data[1].tolist()):
         out[u].add(i)
     return out
+
+
+def save(p, mu, rated, genre, path=WEIGHTS):
+    """Factors, mean, which items each user already rated (so they aren't
+    recommended again), and each item's genre (catalogue data, for checks)."""
+    u, i, _ = rated
+    np.savez(path, **p, mu=mu, rated_u=u.astype(np.int32), rated_i=i.astype(np.int32), genre=genre)
+
+
+def load(path=WEIGHTS):
+    """(params, mu, seen per user, genre). Train once with `python3 -m apps.recommend`."""
+    with np.load(path) as f:
+        p = {k: f[k] for k in ("U", "V", "bu", "bi")}
+        rated = (f["rated_u"], f["rated_i"], None)
+        return p, float(f["mu"]), seen_by_user(rated, len(p["U"])), f["genre"]
 
 
 def recall_at(rank_fn, seen, test_data, n=10, liked=4.0):
@@ -212,7 +242,7 @@ if __name__ == "__main__":
 
     # ranking: recall@10 vs recommending the best-rated items to everyone
     seen = seen_by_user(rest, n_users)               # val counts as seen: it was used for training
-    model_rank = lambda user, s, n: recommend(p, mu, s, user, n)
+    model_rank = lambda user, s, n: [i for i, _ in recommend(p, mu, s, user, n)]
 
     def popular_rank(user, s, n):
         scores = item_mean.copy()
@@ -226,21 +256,23 @@ if __name__ == "__main__":
     # never recommends something already rated; picks fit the user's hidden taste
     fit = []
     for user in range(n_users):
-        recs = recommend(p, mu, seen[user], user)
+        recs = [i for i, _ in recommend(p, mu, seen[user], user)]
         assert not seen[user] & set(recs), "recommended an already-rated item"
         fit.append(np.mean(taste[user, genre[recs]] > 0))
     print(f"recommended items from a genre the user likes: {np.mean(fit):.0%} (random: about 50%)")
     assert np.mean(fit) > 0.85
 
     # similar items: nearest V row should share the genre
-    same = np.mean([genre[similar(p, i, n=1)[0]] == genre[i] for i in range(n_items)])
+    same = np.mean([genre[similar(p, i, n=1)[0][0]] == genre[i] for i in range(n_items)])
     print(f"most similar item has the same genre: {same:.0%} (random: about 17%)")
     assert same > 0.85
 
     # cold start: a user with no ratings gets the best items overall, not noise
-    cold = {**p, "U": np.vstack([p["U"], np.zeros(p["U"].shape[1])])}
-    top_new = recommend(cold, mu, set(), n_users, n=10)
-    assert set(top_new) == set(np.argsort(-p["bi"])[:10].tolist())
+    top_new = [i for i, _ in recommend(p, mu, set())]
+    assert top_new == np.argsort(-p["bi"])[:10].tolist()
+    # a user who rated almost everything gets only what's left, never a rated item
+    assert [i for i, _ in recommend(p, mu, set(range(n_items - 3)), 0)] == sorted(
+        range(n_items - 3, n_items), key=lambda i: -(p["bi"][i] + p["V"][i] @ p["U"][0]))
     print(f"new user gets the 10 best items overall: {top_new}")
 
     # scale: 1M ratings over 50k users x 10k items. Dense would be 500M cells per step.
@@ -250,4 +282,10 @@ if __name__ == "__main__":
     for _ in range(3):
         backward(bp, 3.0, big, 0.05)
     print(f"1,000,000 ratings, 50k users x 10k items: {(time.perf_counter() - t0) / 3:.2f}s per step")
+
+    # only a model that passed the checks gets saved for serving
+    save(p, mu, rest, genre)
+    lp, lmu, lseen, _ = load()
+    assert recommend(lp, lmu, lseen[0], 0) == recommend(p, mu, seen[0], 0)
+    print(f"saved {WEIGHTS.name}")
     print("ok")

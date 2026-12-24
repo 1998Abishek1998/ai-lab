@@ -11,6 +11,8 @@ One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 | POST | `/delivery` | yes | How many minutes a delivery will take |
 | POST | `/delivery/batch` | yes | Up to 1,000 deliveries in one call |
 | POST | `/search` | yes | Closest glossary entries to a question (`k` up to 20) |
+| POST | `/recommend` | yes | Top items a user hasn't rated yet, or the best items overall for a new user |
+| POST | `/recommend/similar` | yes | Items most like a given item |
 
 ## Structure
 
@@ -21,13 +23,13 @@ api/
     config.py           settings from env: API_KEY, body cap, limits, batch cap, cache size, unsure threshold
     security.py         API key check, body size cap, 422 handler that never echoes input
   routes/               URL path, HTTP method, auth. Nothing else
-    health.py  anomaly.py  classify.py  delivery.py  search.py
+    health.py  anomaly.py  classify.py  delivery.py  recommend.py  search.py
   controllers/          request schema in -> call service -> response schema out
-    anomaly.py  classify.py  delivery.py  search.py
+    anomaly.py  classify.py  delivery.py  recommend.py  search.py
   services/             the models as the server uses them (weights loaded once)
-    anomaly.py  classifier.py  delivery.py  search.py
+    anomaly.py  classifier.py  delivery.py  recommend.py  search.py
   schemas/              request and response models: every validation rule lives here
-    common.py  anomaly.py  classify.py  delivery.py  search.py
+    common.py  anomaly.py  classify.py  delivery.py  recommend.py  search.py
 apps/                   the maths and training, runnable on their own (python3 -m apps.classify)
 tests/test_api.py       calls every endpoint, in-process or against a live server
 ```
@@ -84,7 +86,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 | Body size cap | Over 32 MB (by `Content-Length`) is refused before parsing | `413` |
 | Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Unknown fields (a typo like `windw`) are errors. Lengths and ranges checked | `422` |
 | No echo | Error messages say which field and why, never repeat the input back | `422` |
-| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, at most 1,000 rows for the `/batch` endpoints, at most 500 characters and 20 results for `/search` | `422` |
+| Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, at most 1,000 rows for the `/batch` endpoints, at most 500 characters and 20 results for `/search`, at most 50 items for `/recommend` | `422` |
 
 | Load shedding | uvicorn `--limit-concurrency 200` per worker (in the Dockerfile): past that, `503` at once instead of a growing queue | `503` |
 | Worker recycling | `--limit-max-requests 100000` with jitter: each worker restarts after ~100k requests, one at a time, so a slow leak can't build up. 0 of 4,000 requests failed across 6 restarts | none |
@@ -267,6 +269,55 @@ Search always returns `k` entries, even for an off-topic question. Low scores (b
 
 Startup loads the model (~90 MB) and embeds every entry, a few seconds per worker. A request is one question embedding (milliseconds) plus one small matmul. Each worker keeps an `lru_cache` of the top 20 for 10,000 recent questions, so a repeat question with any `k` skips the model. The glossary is read at startup: restart the server after editing it.
 
+## POST /recommend
+
+Matrix factorisation from `apps/recommend.py`: every user and item has a learned vector (8 numbers) plus a bias, and a predicted rating is `mu + bu[user] + bi[item] + U[user] . V[item]`. Trained on fake ratings (2,000 users, 1,000 items, 6 hidden genres) with `python3 -m apps.recommend`, which saves `apps/recommend_weights.npz`. The server loads it once.
+
+### Request body
+
+| Field | Type | Default | Rule |
+|---|---|---|---|
+| `user` | int or null | `null` | `0` to `1999`. Leave it out (or `null`) for a new user with no ratings |
+| `n` | int | `10` | 1 to 50: how many items to return |
+
+### Response
+
+| Field | Type | Meaning |
+|---|---|---|
+| `user` | int or null | As sent |
+| `cold_start` | bool | `true` when no user was given: the items are the best overall (`mu + bi`), not personal |
+| `items` | list | Best first. Never an item the user already rated |
+| `items[].item` | int | Item id |
+| `items[].score` | float | Predicted rating, about 1..5. Not clipped, so a strong match can go a little past 5 |
+
+## POST /recommend/similar
+
+Items whose vector points the same way as the given item's: cosine between rows of `V`. Items liked by the same people end up close together, without the model ever being told their genre.
+
+| Field | Type | Default | Rule |
+|---|---|---|---|
+| `item` | int | required | `0` to `999` |
+| `n` | int | `5` | 1 to 50 |
+
+Response: `{"item": 0, "items": [{"item": 559, "score": 0.9955}, ...]}`, best first, never the item itself. `score` is the cosine, -1..1.
+
+### Examples
+
+```
+curl -X POST https://127.0.0.1:8443/recommend \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"user": 0, "n": 5}'
+curl -X POST https://127.0.0.1:8443/recommend/similar \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"item": 0}'
+```
+
+An id past the last user or item is `404`, not a cold start: a mistyped id must not silently get someone else's answer.
+
+### Performance
+
+One `(items, 8) @ (8,)` matvec plus a partial sort, microseconds. No cache: a lookup would cost about as much as the answer. New ratings only show up after retraining and a restart.
+
 ## Batch endpoints
 
 `POST /classify/batch` and `POST /delivery/batch` run up to 1,000 rows through one matmul. Same validation per row as the single endpoints, and one bad row fails the whole batch with `422`, so results always line up with the request. Results come back in request order.
@@ -296,6 +347,7 @@ A request costs about 370 µs, almost all of it HTTP, JSON and validation. The m
 | Status | When | Body |
 |---|---|---|
 | `401` | `X-API-Key` missing or wrong | `{"detail": "missing or wrong X-API-Key"}` |
+| `404` | `/recommend` user or `/recommend/similar` item id doesn't exist | `{"detail": "unknown user, ids are 0..1999"}` |
 | `503` | the worker already has 200 open connections | `Service Unavailable`, retry with backoff |
 | `413` | body over 32 MB | `{"detail": "body too large"}` |
 | `422` | input fails validation | `{"detail": [{"loc": [...], "msg": "..."}]}`, at most 10 errors |
@@ -315,6 +367,8 @@ A request costs about 370 µs, almost all of it HTTP, JSON and validation. The m
 | `/search {"question": "   "}` | empty after trimming spaces |
 | `/search {"question": "angle", "k": 21}` | k must be 1 to 20 |
 | `/search {"question": 42}` | not a string |
+| `/recommend {"user": -1}` or `{"user": "3"}` | must be an int, 0 or more |
+| `/recommend {"n": 51}` | n must be 1 to 50 |
 
 ## Testing
 
@@ -343,6 +397,7 @@ Each endpoint is tested with data where the right answer is known in advance. Wi
 | `/classify` | The 360 test images of sklearn's digits | `sklearn.datasets.load_digits`, split with `apps.classify.split`, so the model never saw them | Each image has its label |
 | `/delivery` | Hand-picked trips at 3am | The data formula in `apps/train.py` without noise: `10 + 3 × km × (1 + traffic)` | 5 km empty roads is 25 min, 10 km jammed is 70 min |
 | `/search` | Questions worded differently from the entry they should find | Written by hand against `theories/glossary.md` | "angle between vectors" should find Cosine similarity, without sharing its words |
+| `/recommend` | The saved model's own ratings and item genres | `apps/recommend_weights.npz` | Picks must never include an already-rated item; a new user gets the highest-bias items; the most similar item shares the genre |
 
 ### Kinds of test cases
 
