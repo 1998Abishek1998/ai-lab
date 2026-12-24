@@ -41,6 +41,8 @@ assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers={}
 assert post("/delivery/batch", {"deliveries": []}, headers={}).status_code == 401
 assert post("/classify/batch", {"images": []}, headers={}).status_code == 401
 assert post("/search", {"question": "angle"}, headers={}).status_code == 401
+assert post("/recommend", {"user": 0}, headers={}).status_code == 401
+assert post("/recommend/similar", {"item": 0}, headers={}).status_code == 401
 # key is checked before the body is read: junk without a key is 401, not 422
 assert client.post("/anomaly", content="{junk", headers={"Content-Type": "application/json"}).status_code == 401
 print("no key / wrong key: 401")
@@ -211,6 +213,50 @@ if not url:
     terms("what is a gradient"), terms("what is a gradient", k=2)
     assert search_service._top.cache_info().hits == hits + 1
     print("search cache: repeat question, any k, hits the lru_cache")
+
+# ---------- /recommend ----------
+# known answers from the saved model: what each user already rated, each item's genre
+from apps.recommend import load as load_recommender
+rec_params, _, rec_seen, rec_genre = load_recommender()
+n_users, n_items = len(rec_params["U"]), len(rec_params["V"])
+
+r = post("/recommend", {"user": 0})
+assert r.status_code == 200, r.text
+body = r.json()
+items = [x["item"] for x in body["items"]]
+scores = [x["score"] for x in body["items"]]
+assert body["user"] == 0 and body["cold_start"] is False and len(items) == 10
+assert not set(items) & rec_seen[0], "recommended something the user already rated"
+assert scores == sorted(scores, reverse=True)
+print("recommend, user 0:", items[:5], scores[:5])
+
+new = post("/recommend", {"n": 3}).json()
+assert new["cold_start"] is True and new["user"] is None and len(new["items"]) == 3
+best = sorted(range(n_items), key=lambda i: -rec_params["bi"][i])[:3]
+assert [x["item"] for x in new["items"]] == best, "new user must get the best items overall"
+print("recommend, new user:", new["items"])
+
+# every user: picks never repeat a rated item
+for u in random.Random(0).sample(range(n_users), 50):
+    picks = {x["item"] for x in post("/recommend", {"user": u, "n": 50}).json()["items"]}
+    assert len(picks) == 50 and not picks & rec_seen[u]
+print("recommend, 50 random users x 50 items: none already rated")
+
+sim = post("/recommend/similar", {"item": 0}).json()
+assert sim["item"] == 0 and len(sim["items"]) == 5 and 0 not in [x["item"] for x in sim["items"]]
+assert rec_genre[sim["items"][0]["item"]] == rec_genre[0], "most similar item should share the genre"
+assert all(-1 <= x["score"] <= 1 for x in sim["items"])
+print("recommend, similar to item 0:", sim["items"][:3])
+
+assert post("/recommend", {"user": n_users - 1, "n": 1}).status_code == 200
+assert post("/recommend/similar", {"item": n_items - 1, "n": 50}).status_code == 200
+assert post("/recommend", {"user": n_users}).status_code == 404
+assert post("/recommend/similar", {"item": n_items}).status_code == 404
+for path, bad in [("/recommend", {"user": -1}), ("/recommend", {"user": "3"}), ("/recommend", {"user": True}),
+                  ("/recommend", {"user": 1.5}), ("/recommend", {"n": 0}), ("/recommend", {"n": 51}),
+                  ("/recommend", {"usr": 3}), ("/recommend/similar", {}), ("/recommend/similar", {"item": -1})]:
+    assert post(path, bad).status_code == 422, (path, bad)
+print("recommend bad inputs: 422, unknown ids: 404")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})
