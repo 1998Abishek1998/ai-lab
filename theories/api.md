@@ -299,7 +299,7 @@ Items whose vector points the same way as the given item's: cosine between rows 
 | `item` | int | required | `0` to `999` |
 | `n` | int | `5` | 1 to 50 |
 
-Response: `{"item": 0, "items": [{"item": 559, "score": 0.9955}, ...]}`, best first, never the item itself. `score` is the cosine, -1..1.
+Response: `{"item": 0, "items": [{"item": 479, "score": 0.996}, ...]}`, best first, never the item itself. `score` is the cosine, -1..1.
 
 ### Examples
 
