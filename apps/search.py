@@ -104,6 +104,7 @@ if __name__ == "__main__":
         "why is my test score much worse than train": "Overfitting",
         "step size too big and the loss blows up": "Learning rate",
         "turn scores into probabilities that sum to one": "Softmax",
+        "how do I find items similar to one a user liked": "Item similarity",
     }
     for question, want in checks.items():
         results = index.search(question)

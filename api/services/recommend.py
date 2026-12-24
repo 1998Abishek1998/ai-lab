@@ -10,6 +10,11 @@ except FileNotFoundError:
 n_users, n_items = len(params["U"]), len(params["V"])
 
 
+def is_cold(user):
+    """New user, or a known id with no ratings yet: gets the best items overall."""
+    return user is None or not seen[user]
+
+
 def for_user(user, n):
     """[(item, predicted rating)]. user=None: a new user, best items overall.
     One (items, k) @ (k,) matvec, microseconds: no cache needed."""

@@ -29,9 +29,8 @@ def simulate(n_users, n_items, n_genres, n_ratings, rng, noise=0.3):
     genre = rng.integers(n_genres, size=n_items)
     taste = rng.normal(0, 1, (n_users, n_genres))
     bu, bi = rng.normal(0, 0.5, n_users), rng.normal(0, 0.5, n_items)
-    # unique random (user, item) cells: a user rates an item at most once
-    cells = np.unique(rng.integers(0, n_users * n_items, int(n_ratings * 1.1)))
-    cells = rng.permutation(cells)[:n_ratings]
+    # distinct random (user, item) cells: a user rates an item at most once
+    cells = rng.choice(n_users * n_items, n_ratings, replace=False)
     u, i = cells // n_items, cells % n_items
     r = 3 + bu[u] + bi[i] + taste[u, genre[i]] + rng.normal(0, noise, len(u))
     return (u, i, r), genre, taste
@@ -122,6 +121,8 @@ def train(train_data, val_data, n_users, n_items, k=8, lam=0.05, lr=0.02, steps=
             if since == patience:                  # val stopped improving: overfitting from here on
                 print(f"early stop at step {t}, best val rmse {best:.3f}")
                 break
+    if best_p is None:                             # val never finite: empty, or training diverged
+        raise ValueError("validation rmse never improved: check val_data and lr")
     return best_p, mu
 
 
@@ -142,10 +143,11 @@ def top_n(scores, n):
 
 def recommend(p, mu, seen, user=None, n=10):
     """[(item, predicted rating)] for the top-n items the user hasn't rated, best first.
-    user=None is a new user with no ratings: no taste vector and no bias yet, so
-    this falls back to the best items overall (mu + bi). Cold start, from the biases."""
+    user=None, or a user with no ratings (empty seen), is a cold start: their U row
+    and bu were never trained (U is still random init), so ignore them and fall
+    back to the best items overall (mu + bi)."""
     scores = mu + p["bi"]
-    if user is not None:
+    if user is not None and seen:
         scores = scores + p["bu"][user] + p["V"] @ p["U"][user]
     scores[list(seen)] = -np.inf
     return top_n(scores, n)
@@ -270,6 +272,10 @@ if __name__ == "__main__":
     # cold start: a user with no ratings gets the best items overall, not noise
     top_new = [i for i, _ in recommend(p, mu, set())]
     assert top_new == np.argsort(-p["bi"])[:10].tolist()
+    # a known id with no ratings is the same: its U row is untrained noise
+    assert recommend(p, mu, set(), 5) == recommend(p, mu, set())
+    # simulate gives exactly the ratings asked for, even when the matrix is dense
+    assert len(simulate(10, 10, 2, 90, np.random.default_rng(0))[0][2]) == 90
     # a user who rated almost everything gets only what's left, never a rated item
     assert [i for i, _ in recommend(p, mu, set(range(n_items - 3)), 0)] == sorted(
         range(n_items - 3, n_items), key=lambda i: -(p["bi"][i] + p["V"][i] @ p["U"][0]))

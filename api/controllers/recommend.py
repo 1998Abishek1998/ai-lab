@@ -12,7 +12,7 @@ def for_user(body: RecommendIn) -> RecommendOut:
     if body.user is not None and body.user >= recommend.n_users:
         # 404, not cold start: a typo'd id must not silently get someone else's answer
         raise HTTPException(404, f"unknown user, ids are 0..{recommend.n_users - 1}")
-    return RecommendOut(user=body.user, cold_start=body.user is None,
+    return RecommendOut(user=body.user, cold_start=recommend.is_cold(body.user),
                         items=_scored(recommend.for_user(body.user, body.n)))
 
 

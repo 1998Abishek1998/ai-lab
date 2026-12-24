@@ -15,6 +15,7 @@ Every term used in the Python files and the API: what it means, then a small exa
 11. [Serving a model over an API](#11-serving-a-model-over-an-api) (`api/`)
 12. [Delivery-time net](#12-delivery-time-net) (`apps/train.py`)
 13. [Semantic search](#13-semantic-search) (`apps/search.py`)
+14. [Recommendation engine](#14-recommendation-engine) (`apps/recommend.py`)
 
 ## 1. Vectors
 
@@ -516,3 +517,57 @@ The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
 
 **Similarity score**: the cosine between question and entry. It ranks entries for one question, but a score of 0.5 doesn't mean the same thing for every question.
 - Example: the overfitting question's best match scores 0.53, and the softmax question's best match scores 0.36. Both are right.
+
+## 14. Recommendation engine
+
+**Recommender system**: predicts how much a user will like items they haven't seen yet, then shows the best ones first.
+- Example: `POST /recommend {"user": 0}` returns the 10 items user 0 is predicted to rate highest, out of the ones they haven't rated.
+
+**Ratings matrix**: one row per user, one column per item, each cell a rating. Almost every cell is empty, because each user rates only a few items.
+- Example: 2,000 users × 1,000 items is 2,000,000 cells, and only 100,000 (5%) are known.
+
+**Sparse storage** (`simulate`): keep only the known cells, as three arrays (user, item, rating), instead of the whole grid. Work per step then grows with the number of ratings, not users × items.
+- Example: user 3 gave item 7 a 4.5, and user 9 gave item 2 a 3: `u = [3, 9]`, `i = [7, 2]`, `r = [4.5, 3]`. At 50,000 × 10,000 a dense grid is 500,000,000 cells; 1,000,000 ratings stay 1,000,000 entries.
+
+**Matrix factorisation**: approximate the ratings matrix as `U @ Vᵀ`, one short vector per user (`U`) and per item (`V`). Learned only from the known cells, it fills in the empty ones.
+- Example: with `k = 8`, the 2,000 × 1,000 grid becomes `U (2000, 8)` and `V (1000, 8)`: 24,000 numbers instead of 2,000,000.
+
+**Latent factors**: the `k` numbers in each user and item vector. Nobody labels them. Training finds whatever directions explain the ratings, often something like genres.
+- Example: the model is never told item genres, yet the most similar item shares the genre 100% of the time.
+
+**Global mean** (`mu`): the average of all training ratings. Every prediction starts from it.
+- Example: ratings `[4, 2, 3]` give `mu = 3`.
+
+**User and item bias** (`bu`, `bi`): one learned number per user (harsh or generous) and per item (good or bad overall), added before the taste match.
+- Example: a user who rates everything 0.5 above average has `bu ≈ 0.5`.
+
+**Predicted rating** (`predict`): mean, plus both biases, plus how well the user's taste vector matches the item's vector.
+- Formula: `mu + bu[u] + bi[i] + U[u] · V[i]`
+- Example: `mu = 3`, `bu = 0.5`, `bi = -0.2`, `U[u] = [1, 0]`, `V[i] = [0.8, 0.3]` give `3 + 0.5 - 0.2 + 0.8 = 4.1`.
+
+**L2 regularisation** (`lam`): adds `lam × (sum of squared weights)` to the loss, so weights only grow large when the data really demands it. It stops users with few ratings from being memorised.
+- Example: weights `[3, 4]` with `lam = 0.05` add `0.05 × (9 + 16) = 1.25` to the loss.
+
+**Scatter-add** (`np.add.at`, `np.bincount`): each rating's gradient is added to the row of its user and its item. A user with 3 ratings collects 3 contributions. `np.add.at` adds repeated indices correctly, `g[u] += x` doesn't.
+- Example: `g = [0, 0]`, users `[0, 0, 1]`, values `[1, 2, 5]`: `np.add.at` gives `[3, 5]`, while `g[u] += x` gives `[2, 5]`, because the second write to row 0 overwrites the first.
+
+**Early stopping** (`patience`): watch the validation error after every step, keep the best weights seen so far, and stop once it hasn't improved for `patience` steps.
+- Example: validation RMSE bottomed out at 0.385, stayed flat for 50 steps, and training stopped at step 345.
+
+**Cold start** (`cold_start`): a user with no ratings has no trained taste vector, so there's nothing personal to go on. Fall back to the best items overall, `mu + bi`.
+- Example: `POST /recommend {}` returns the highest-bias items with `"cold_start": true`.
+
+**Already-seen filter**: items the user has already rated are ruled out before picking, so nothing is recommended twice. In code their predicted rating is set to `-inf`.
+- Example: predicted ratings `[4.1, 3.9, 4.5]`, and the user already rated item 2. It becomes `-inf`, so the best pick is item 0.
+
+**Item similarity** (`similar`): the cosine between two rows of `V`. Items liked by the same people end up pointing the same way.
+- Example: `V[0] = [1, 0]` and `V[1] = [1, 1]` give `0.707`.
+
+**Partial sort** (`top_n`, `np.argpartition`): find the `n` best out of many without sorting them all, then sort only those `n`. Cost is about `O(items)` instead of `O(items × log items)`.
+- Example: the top 10 of 10,000 items sorts 10 numbers, not 10,000.
+
+**Recall@k** (`recall_at`): of the held-out items a user liked, the share that appear in their top `k`. It grades the ranking, which is what a user actually sees, rather than the rating error.
+- Example: a user liked 4 hidden items and 1 of them made the top 10: recall@10 is `1 / 4 = 0.25`.
+
+**Popularity baseline**: show everyone the same list of best-rated items. A personal recommender has to beat it.
+- Example: recall@10 is 0.054 for the model and 0.031 for the best-rated list.
