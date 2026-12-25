@@ -1,8 +1,10 @@
-"""Tiny character-level language model: embeddings + one causal self-attention head.
+"""Tiny byte-level language model: embeddings + one causal self-attention head.
 
-Run:  python3 -m apps.tiny_lm
-Data: the repo's own notes (theories/*.md), ~83k characters, no download.
+Run:  python3 -m apps.tiny_lm                    (trains on the repo's notes, theories/*.md, ~83 KB)
+      python3 -m apps.tiny_lm my.txt other.txt   (trains on any text files instead)
+Saves the weights only if every check passes; the API serves whatever was saved last.
 """
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -14,15 +16,28 @@ from utils.softmax import log_softmax, softmax
 # ============================================================
 # Part 1: the model
 # ============================================================
-#   x  (B, T)  character ids
-#   H  = E[x] + P[:T]                   (B, T, d)   what each char is + where it is
+# Tokens are UTF-8 bytes, so the vocabulary is always 0..255 and any text in any
+# language encodes. A non-ASCII character is 2-4 bytes, predicted one byte at a time.
+VOCAB = 256
+
+
+def encode(text):
+    return list(text.encode())
+
+
+def decode(ids):
+    """Sampled bytes aren't always valid UTF-8; a broken sequence becomes U+FFFD, never an error."""
+    return bytes(int(i) for i in ids).decode(errors="replace")
+
+#   x  (B, T)  byte ids
+#   H  = E[x] + P[:T]                   (B, T, d)   what each byte is + where it is
 #   Q, K, V = H @ Wq, H @ Wk, H @ Wv    (B, T, d)
-#   S  = Q @ Kᵀ / √d                    (B, T, T)   how much char i cares about char j
+#   S  = Q @ Kᵀ / √d                    (B, T, T)   how much byte i cares about byte j
 #   S[j > i] = -inf                     causal: can't look at the future
 #   A  = softmax(S)                     each row sums to 1
-#   H2 = H + A @ V                      residual: keep the char, add context
+#   H2 = H + A @ V                      residual: keep the byte, add context
 #   logits = H2 @ Wo + bo               (B, T, vocab)
-#   L  = mean of -log_softmax(logits)[next char]
+#   L  = mean of -log_softmax(logits)[next byte]
 
 def init(vocab, d, T, rng):
     s = 1 / np.sqrt(d)
@@ -72,7 +87,7 @@ def backward(p, x, y):
     g["P"] = np.zeros_like(p["P"])
     g["P"][:T] = dH.sum(0)
     g["E"] = np.zeros_like(p["E"])
-    np.add.at(g["E"], x, dH)                           # a char seen twice gets both gradients
+    np.add.at(g["E"], x, dH)                           # a byte seen twice gets both gradients
     return g
 
 
@@ -81,7 +96,7 @@ def backward(p, x, y):
 # ============================================================
 
 def batch(ids, B, T, rng):
-    """B random windows of T chars, targets shifted one to the right."""
+    """B random windows of T bytes, targets shifted one to the right."""
     starts = rng.integers(0, len(ids) - T - 1, B)
     x = np.stack([ids[s:s + T] for s in starts])
     return x, np.stack([ids[s + 1:s + T + 1] for s in starts])
@@ -118,7 +133,7 @@ def bigram_loss(train_ids, test_ids, vocab):
 
 
 def generate(p, start_ids, n, rng, temperature=0.8):
-    """Sample one char at a time, feeding each back in. Context is the last T chars."""
+    """Sample one byte at a time, feeding each back in. Context is the last T bytes."""
     T = p["P"].shape[0]
     out = list(start_ids)
     for _ in range(n):
@@ -130,14 +145,14 @@ def generate(p, start_ids, n, rng, temperature=0.8):
 WEIGHTS = Path(__file__).with_name("tiny_lm_weights.npz")
 
 
-def save(p, chars, path=WEIGHTS):
-    np.savez(path, chars=np.array(chars), **p)
+def save(p, path=WEIGHTS):
+    np.savez(path, **p)
 
 
 def load(path=WEIGHTS):
-    """(params, chars). Train once with `python3 -m apps.tiny_lm`, then serve from this file."""
-    with np.load(path) as f:   # allow_pickle stays off: chars is a plain unicode array
-        return {k: f[k] for k in f.files if k != "chars"}, [str(c) for c in f["chars"]]
+    """Trained weights. Train once with `python3 -m apps.tiny_lm`, then serve from this file."""
+    with np.load(path) as f:
+        return {k: f[k] for k in f.files}
 
 
 # ============================================================
@@ -145,14 +160,15 @@ def load(path=WEIGHTS):
 # ============================================================
 
 if __name__ == "__main__":
-    text = "\n".join(f.read_text() for f in sorted(Path(__file__).parents[1].glob("theories/*.md")))
-    chars = sorted(set(text))
-    stoi = {c: i for i, c in enumerate(chars)}
-    ids = np.array([stoi[c] for c in text])
+    files = [Path(a) for a in sys.argv[1:]] or sorted(Path(__file__).parents[1].glob("theories/*.md"))
+    data = b"\n".join(f.read_bytes() for f in files)   # bytes, not text: any encoding trains, nothing to decode
+    if len(data) < 10_000:
+        sys.exit(f"{len(data)} bytes is too little to learn from: give at least 10,000")
+    ids = np.frombuffer(data, dtype=np.uint8).astype(int)
     cut = int(len(ids) * 0.9)                          # last 10% unseen: no shuffling, order is the data
     train_ids, test_ids = ids[:cut], ids[cut:]
-    V = len(chars)
-    print(f"{len(text)} chars  vocab {V}  train {len(train_ids)}  test {len(test_ids)}")
+    V = VOCAB
+    print(f"{len(files)} files  {len(ids)} bytes  {len(np.unique(ids))} distinct  train {len(train_ids)}  test {len(test_ids)}")
 
     # gradient check on a tiny model: hand-written backward vs finite differences
     rng = np.random.default_rng(1)
@@ -175,7 +191,7 @@ if __name__ == "__main__":
     print(f"gradient check: relative error {rel:.1e}")
     assert rel < 1e-6, "backward() disagrees with finite differences"
 
-    # causal: changing a later char must not change earlier predictions
+    # causal: changing a later byte must not change earlier predictions
     x2 = xs.copy()
     x2[:, -1] = (x2[:, -1] + 1) % V
     assert np.allclose(forward(small, xs)[0][:, :-1], forward(small, x2)[0][:, :-1]), "attention sees the future"
@@ -185,14 +201,13 @@ if __name__ == "__main__":
     test = evaluate(p, test_ids, 32)
     print(f"test loss  random {uniform:.3f}  bigram {bigram:.3f}  attention {test:.3f}")
 
-    sample = "".join(chars[i] for i in generate(p, [stoi[c] for c in "The "], 300, np.random.default_rng(0)))
+    sample = decode(generate(p, encode("The "), 300, np.random.default_rng(0)))
     print("\n--- sample ---\n" + sample + "\n--------------")
 
     assert test < bigram < uniform, "attention must beat a no-context model, which must beat random"
 
     # only a model that passed the checks gets saved for serving
-    save(p, chars)
-    p2, chars2 = load()
-    assert chars2 == chars and np.isclose(evaluate(p2, test_ids, 32), test)
+    save(p)
+    assert np.isclose(evaluate(load(), test_ids, 32), test)
     print(f"saved {WEIGHTS.name}")
     print("ok")
