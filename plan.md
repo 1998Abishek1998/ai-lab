@@ -73,7 +73,7 @@ Done when: test accuracy is clearly above guessing.
 
 How GPT-style models work inside.
 
-- Character vocabulary, embedding matrix, predict the next character with softmax.
+- Byte vocabulary (UTF-8, 256 ids, any language), embedding matrix, predict the next byte with softmax. Started as characters; bytes removed the "unknown character" error.
 - Then add attention: `softmax(Q @ Kᵀ / √d) @ V`.
 - Generate text by sampling from the softmax.
 
