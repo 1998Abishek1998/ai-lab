@@ -12,7 +12,7 @@ Each step reuses the files before it. Same rule as the rest of the repo: plain P
 | 3 | Anomaly detection | distributions | done ([notes](contexts/anomaly.md)) |
 | 4 | Classifier (softmax + cross-entropy) | softmax + step 1 | done (`apps/classify.py`) |
 | 5 | Recommendation engine | vectors, matrices, gradients | done (`apps/recommend.py`) |
-| 6 | Tiny character-level language model + attention | everything | todo |
+| 6 | Tiny character-level language model + attention | everything | done (`apps/tiny_lm.py`) |
 | 7 | Ship one as a service | any of the above | todo |
 
 ---
@@ -69,7 +69,7 @@ Done when: test accuracy is clearly above guessing.
 - Train with gradient descent, recommend the highest predicted unseen items.
 - Similar items = cosine between rows of `V`.
 
-## 6. Tiny language model (`tiny_lm.py`)
+## 6. Tiny language model (`apps/tiny_lm.py`)
 
 How GPT-style models work inside.
 
