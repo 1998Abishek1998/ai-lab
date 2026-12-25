@@ -127,6 +127,19 @@ def generate(p, start_ids, n, rng, temperature=0.8):
     return out
 
 
+WEIGHTS = Path(__file__).with_name("tiny_lm_weights.npz")
+
+
+def save(p, chars, path=WEIGHTS):
+    np.savez(path, chars=np.array(chars), **p)
+
+
+def load(path=WEIGHTS):
+    """(params, chars). Train once with `python3 -m apps.tiny_lm`, then serve from this file."""
+    with np.load(path) as f:   # allow_pickle stays off: chars is a plain unicode array
+        return {k: f[k] for k in f.files if k != "chars"}, [str(c) for c in f["chars"]]
+
+
 # ============================================================
 # Demo and checks
 # ============================================================
@@ -176,4 +189,10 @@ if __name__ == "__main__":
     print("\n--- sample ---\n" + sample + "\n--------------")
 
     assert test < bigram < uniform, "attention must beat a no-context model, which must beat random"
+
+    # only a model that passed the checks gets saved for serving
+    save(p, chars)
+    p2, chars2 = load()
+    assert chars2 == chars and np.isclose(evaluate(p2, test_ids, 32), test)
+    print(f"saved {WEIGHTS.name}")
     print("ok")

@@ -31,3 +31,8 @@ MAX_K = 20
 
 # /recommend, /recommend/similar: most items per request
 MAX_ITEMS = 50
+
+# /generate: longest prompt and most new characters per request.
+# One forward pass per new character (~0.1 ms each), so 1,000 is about 0.1 s
+MAX_PROMPT = 500
+MAX_GENERATE = 1_000
