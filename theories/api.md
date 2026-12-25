@@ -20,10 +20,11 @@ One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 api/
   main.py               builds the app: middleware, error handler, routers
   core/
-    config.py           settings from env: API_KEY, body cap, limits, batch cap, cache size, unsure threshold
+    config.py           settings from env: API keys per client, ROUTES, GIT_SHA, body cap, limits, batch cap, cache size
     security.py         API key check, body size cap, 422 handler that never echoes input
+    access_log.py       one JSON line per request: id, client, path, status, ms
   routes/               URL path, HTTP method, auth. Nothing else
-    health.py  anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
+    health.py  version.py  anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
   controllers/          request schema in -> call service -> response schema out
     anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
   services/             the models as the server uses them (weights loaded once)
@@ -32,6 +33,10 @@ api/
     common.py  anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
 apps/                   the maths and training, runnable on their own (python3 -m apps.classify)
 tests/test_api.py       calls every endpoint, in-process or against a live server
+deploy/nginx.conf       reverse proxy: TLS, rate limit per client, hard body cap, /search to its own service
+docker-compose.yml      nginx + api + search, only nginx reachable from outside
+.github/workflows/ci.yml  every push: maths checks, API tests, docker build and health check
+requirements-server.txt   pinned server deps (the Dockerfile installs these); requirements.txt adds training and tests
 ```
 
 A request goes `routes -> controllers -> services -> apps/`. Each layer only calls the one below it.
@@ -42,7 +47,7 @@ To add an endpoint, e.g. `/search`:
 3. `api/services/search.py`: load anything heavy once, expose one function.
 4. `api/controllers/search.py`: schema in, service call, schema out.
 5. `api/routes/search.py`: an `APIRouter` with `dependencies=secured`.
-6. `api/main.py`: add `search` to the router list.
+6. `api/main.py`: add `"search"` to `ALL`.
 7. `tests/test_api.py`: good, bad and no-key calls.
 
 ## Run
@@ -63,9 +68,38 @@ Interactive docs: http://127.0.0.1:8000/docs. Click "Authorize" and paste the ke
 In a container (weights are copied in, so train first):
 
 ```
-docker build -t ai-lab .
+docker build --build-arg GIT_SHA=$(git rev-parse HEAD) -t ai-lab .
 docker run -p 8000:8000 -e API_KEY=$API_KEY -e WORKERS=8 ai-lab
 ```
+
+Production, on one machine: nginx in front, `/search` in its own container (`docker-compose.yml`):
+
+```
+mkdir certs   # cert.pem + key.pem: a real certificate, or the self-signed one below
+export API_KEYS="shop=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))'),mobile=..."
+GIT_SHA=$(git rev-parse HEAD) docker compose up --build -d
+```
+
+| Container | Serves | Why separate |
+|---|---|---|
+| `nginx` | ports 80 (redirect) and 443 | TLS, 20 requests/s per key (burst 40, then `429`), 32 MB cap on every body, chunked or not |
+| `api` | every endpoint except `/search`, 4 workers | numpy models, a few MB each |
+| `search` | `/search`, 2 workers | each worker holds torch and the embedding model; the light endpoints don't carry it |
+
+`ROUTES` picks the endpoints a process serves (`all`, or e.g. `anomaly,delivery`); only their models load. `/docs` on each container lists only its own endpoints.
+
+### Settings
+
+| Env | Default | Meaning |
+|---|---|---|
+| `API_KEYS` | none | `name=key,name=key`, one key per client, each 32+ characters. The name is logged, the key never is |
+| `API_KEY` | none | one key, logged as client `default`. Either this or `API_KEYS` (or both) must be set |
+| `ROUTES` | `all` | which endpoints this process serves |
+| `WORKERS` | `4` | uvicorn processes in the container |
+| `GIT_SHA` | `dev` | set at build; returned by `/version` |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | proxies trusted for `X-Forwarded-For`; compose sets `*`, only nginx can reach the app |
+
+Rotate a key without downtime: add the new key to `API_KEYS`, deploy, move the client to it, remove the old one, deploy. Revoke a client: remove its pair, deploy.
 
 For a local HTTPS test, a self-signed certificate:
 
@@ -80,10 +114,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 
 | Protection | How | Response |
 |---|---|---|
-| API key | Header `X-API-Key` on every path except `/health` and the docs pages. Checked in middleware before the body is read, so callers without a key can't make the server parse anything. Compared with `secrets.compare_digest`, so response timing doesn't leak it | `401` |
-| Fail closed | `API_KEY` missing or under 32 characters: the server refuses to start | crash at startup |
-| HTTPS | uvicorn `--ssl-keyfile/--ssl-certfile`, or TLS at a reverse proxy in front | plain HTTP to the HTTPS port fails |
-| Body size cap | Over 32 MB (by `Content-Length`) is refused before parsing | `413` |
+| API key | Header `X-API-Key` on every path except `/health` and the docs pages. One key per client (`API_KEYS`), so one can be revoked alone. Checked in middleware before the body is read, so callers without a key can't make the server parse anything. Compared with `secrets.compare_digest`, so response timing doesn't leak it | `401` |
+| Fail closed | No key, a key under 32 characters, a name used twice or two clients sharing a key: the server refuses to start | crash at startup |
+| Rate limit | nginx, 20 requests/s per key (per IP without one), burst 40 | `429` |
+| HTTPS | nginx in `docker-compose.yml` (TLS 1.2+, HSTS, port 80 redirects), or uvicorn `--ssl-keyfile/--ssl-certfile` on its own | plain HTTP is redirected |
+| Body size cap | Over 32 MB: the app checks `Content-Length` before parsing, nginx also caps chunked bodies | `413` |
 | Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Unknown fields (a typo like `windw`) are errors. Lengths and ranges checked | `422` |
 | No echo | Error messages say which field and why, never repeat the input back | `422` |
 | Bounded work | At most 1,000,000 values for `/anomaly`, exactly 64 for `/classify`, at most 1,000 rows for the `/batch` endpoints, at most 500 characters and 20 results for `/search`, at most 50 items for `/recommend` | `422` |
@@ -92,10 +127,31 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 | Worker recycling | `--limit-max-requests 100000` with jitter: each worker restarts after ~100k requests, one at a time, so a slow leak can't build up. 0 of 4,000 requests failed across 6 restarts | none |
 | Graceful stop | `--timeout-graceful-shutdown 20`, and `exec` in the Dockerfile so `docker stop` reaches uvicorn | in-flight requests finish |
 
-Not covered by the app, do at the proxy (nginx, a cloud load balancer) in prod:
-- Rate limiting per client.
-- A hard body cap for chunked uploads with no `Content-Length` (nginx `client_max_body_size`).
-- Rotating keys, or one key per client.
+Rate limits, the chunked-body cap and TLS live in `deploy/nginx.conf`. Running the app without nginx in front means none of those three apply.
+
+## Logs
+
+One JSON line per request on stdout, from `api/core/access_log.py` (uvicorn's own access log is off):
+
+```json
+{"ts": "2026-12-25T22:20:37+0545", "id": "demo-1", "client": "shop", "ip": "127.0.0.1", "method": "GET", "path": "/version", "status": 200, "ms": 2.2}
+```
+
+- `id`: the caller's `X-Request-ID` if it is 1-64 of `A-Z a-z 0-9 . _ -`, otherwise a new one. Returned in the `X-Request-ID` response header: ask for it in bug reports.
+- `client`: the name from `API_KEYS`, `null` for no or wrong key. Keys, bodies and query strings are never logged.
+- `status` is `500` when the handler crashed.
+
+Metrics come from these lines: point the log platform (Loki, CloudWatch, Datadog) at stdout and chart requests, error rate and latency per path and client. There's no `/metrics` endpoint, because each of the 4 workers would only report its own share.
+
+## GET /version
+
+Behind the key. Which commit and which model files this process serves: SHA-256 (first 12 hex) of each weights file and the glossary, taken at startup.
+
+```json
+{"git_sha": "3ed2c96...", "models": {"classify_weights.npz": "be7dd9a035e8", "glossary.md": "d05de4aaee34"}}
+```
+
+Two servers giving different answers: compare their `/version`.
 
 ## GET /health
 
@@ -384,6 +440,7 @@ A request costs about 370 µs, almost all of it HTTP, JSON and validation. The m
 | `404` | `/recommend` user or `/recommend/similar` item id doesn't exist | `{"detail": "unknown user, ids are 0..1999"}` |
 | `503` | the worker already has 200 open connections | `Service Unavailable`, retry with backoff |
 | `413` | body over 32 MB | `{"detail": "body too large"}` |
+| `429` | over 20 requests/s for this key, at nginx | nginx's page, retry with backoff |
 | `422` | input fails validation | `{"detail": [{"loc": [...], "msg": "..."}]}`, at most 10 errors |
 
 `422` examples:
@@ -421,7 +478,9 @@ python3 -m tests.test_api                                       # in-process, no
 API_URL=https://127.0.0.1:8443 API_KEY=$API_KEY API_CA=cert.pem python3 -m tests.test_api # live server
 ```
 
-`API_CA` is only for a self-signed certificate. Prints `ok` when every check passes. The in-process run also checks the caches; against a live server those checks are skipped.
+`API_CA` is only for a self-signed certificate. Prints `ok` when every check passes. The in-process run also checks the caches, the access log, key parsing and `ROUTES`; against a live server those checks are skipped.
+
+CI (`.github/workflows/ci.yml`) runs the maths checks and this test on every push, then builds the image and waits for `/health`. It never retrains: it tests the committed weights.
 
 ### What data to test with
 

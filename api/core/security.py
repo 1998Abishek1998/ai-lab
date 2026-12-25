@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 
-from api.core.config import API_KEY, MAX_BODY
+from api.core.config import API_KEYS, MAX_BODY
 
 key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -15,14 +15,22 @@ UNAUTHORISED = {"detail": "missing or wrong X-API-Key"}
 CHALLENGE = {"WWW-Authenticate": "APIKey"}
 
 
-def key_ok(key: str | None) -> bool:
-    # compare_digest takes the same time whether the first or last character
-    # differs, so response timing doesn't leak the key one character at a time
-    return key is not None and secrets.compare_digest(key.encode(), API_KEY.encode())
+def client_for(key: str | None) -> str | None:
+    """Client name for this key, or None. Never compare keys with ==."""
+    if key is None:
+        return None
+    found = None
+    for name, real in API_KEYS.items():
+        # compare_digest takes the same time whether the first or last character
+        # differs, so response timing doesn't leak a key one character at a time.
+        # No early exit: every key is compared, so timing doesn't say which one matched
+        if secrets.compare_digest(key.encode(), real.encode()):
+            found = name
+    return found
 
 
 def require_key(key: str | None = Security(key_header)):
-    if not key_ok(key):
+    if client_for(key) is None:
         raise HTTPException(401, UNAUTHORISED["detail"], headers=CHALLENGE)
 
 
@@ -40,7 +48,8 @@ async def guard(request: Request, call_next):
     first and only then runs require_key, so anyone without a key could make
     the server parse 32 MB."""
     if request.url.path not in OPEN_PATHS:
-        if not key_ok(request.headers.get("x-api-key")):
+        request.state.client = client_for(request.headers.get("x-api-key"))
+        if request.state.client is None:
             return JSONResponse(UNAUTHORISED, status_code=401, headers=CHALLENGE)
     # ponytail: trusts Content-Length; a chunked body without one gets through.
     # In prod the reverse proxy (nginx client_max_body_size) is the hard cap.

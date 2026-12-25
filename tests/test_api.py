@@ -2,6 +2,7 @@
 
 In-process, no server needed:   python3 -m tests.test_api
 Against a running server:       API_URL=https://127.0.0.1:8443 API_KEY=... API_CA=cert.pem python3 -m tests.test_api
+(behind nginx, keep the request rate under its limit or expect 429s)
 (API_CA: the server's certificate, for a self-signed one. Leave out for a real one.)
 """
 import os
@@ -19,7 +20,11 @@ if url:
     client = httpx.Client(base_url=url, timeout=30, verify=os.environ.get("API_CA", True))
 else:
     key = os.environ.setdefault("API_KEY", secrets.token_urlsafe(32))  # before api reads it
+    other_key = secrets.token_urlsafe(32)
+    os.environ["API_KEYS"] = f"other={other_key}"                      # a second client
     from api.main import app
+    import logging
+    logging.getLogger("api.access").setLevel(logging.WARNING)  # one JSON line per request would bury the output
     client = TestClient(app)
 
 auth = {"X-API-Key": key}
@@ -31,6 +36,18 @@ def post(path, body, headers=auth):
 
 # ---------- health: open, for load balancers ----------
 assert client.get("/health").json() == {"status": "ok"}
+
+# ---------- version: which commit and model files are live ----------
+assert client.get("/version").status_code == 401
+ver = client.get("/version", headers=auth).json()
+assert set(ver) == {"git_sha", "models"} and all(len(h) == 12 for h in ver["models"].values())
+print("version:", ver)
+
+# ---------- request id: echoed back, made up when missing or unsafe ----------
+r = client.get("/health", headers={"X-Request-ID": "abc-123"})
+assert r.headers["X-Request-ID"] == "abc-123"
+assert len(client.get("/health").headers["X-Request-ID"]) == 32
+assert client.get("/health", headers={"X-Request-ID": 'x" injected'}).headers["X-Request-ID"] != 'x" injected'
 
 # ---------- auth: every other endpoint needs the key ----------
 spike = {"values": [100, 101, 99, 100, 102, 98, 100, 101, 99, 100, 180], "window": 10}
@@ -284,6 +301,46 @@ for bad in [{}, {"prompt": ""}, {"prompt": "a" * 501}, {"prompt": 42}, {"prompt"
             {"prompt": "a", "seed": -1}, {"prompt": "a", "lenght": 5}]:
     assert post("/generate", bad).status_code == 422, bad
 print("generate bad inputs: 422")
+
+# ---------- in-process only: settings and logs ----------
+if not url:
+    # second client from API_KEYS works, and is told apart in the log
+    import io, json, logging
+    from api.core.access_log import log
+    buf = io.StringIO()
+    log.handlers, saved = [handler := logging.StreamHandler(buf)], log.handlers
+    log.setLevel(logging.INFO)
+    assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers={"X-API-Key": other_key}).status_code == 200
+    assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers={"X-API-Key": "nope"}).status_code == 401
+    log.handlers = saved
+    log.setLevel(logging.WARNING)
+    lines = [json.loads(l) for l in buf.getvalue().splitlines()]
+    assert [(l["client"], l["status"]) for l in lines] == [("other", 200), (None, 401)], lines
+    assert other_key not in buf.getvalue() and "nope" not in buf.getvalue(), "keys must never be logged"
+    print("access log:", lines[0])
+
+    from api.core.config import _parse_keys
+    good = "k" * 32
+    assert _parse_keys(f"a={good},b={'j' * 32}", "") == {"a": good, "b": "j" * 32}
+    assert _parse_keys("", good) == {"default": good}
+    for keys, single in [("", ""), ("a=short", ""), (f"a={good},a={'j' * 32}", ""),
+                         (f"a={good},b={good}", ""), (f"bad name={good}", ""), ("", "short")]:
+        try:
+            _parse_keys(keys, single)
+        except RuntimeError:
+            continue
+        raise AssertionError(f"accepted bad keys: {keys!r} {single!r}")
+    print("api keys: per client, bad config refused at startup")
+
+    # ROUTES: a process serving only light endpoints never loads torch; a typo stops startup
+    import subprocess, sys
+    check = "import sys, api.main; assert 'sentence_transformers' not in sys.modules; print(sorted(api.main.app.openapi()['paths']))"
+    env = {**os.environ, "ROUTES": "anomaly,delivery"}
+    out = subprocess.run([sys.executable, "-c", check], env=env, capture_output=True, text=True)
+    assert out.returncode == 0 and "/search" not in out.stdout and "/anomaly" in out.stdout, out.stderr
+    out = subprocess.run([sys.executable, "-c", "import api.main"], env={**env, "ROUTES": "serch"}, capture_output=True, text=True)
+    assert out.returncode != 0 and "unknown ['serch']" in out.stderr
+    print("routes: ROUTES=anomaly,delivery skips torch, a typo refuses to start")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})

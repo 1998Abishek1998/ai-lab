@@ -8,3 +8,8 @@ theories
 !theories/glossary.md
 contexts
 tests
+.env
+certs
+.github
+deploy
+docker-compose.yml

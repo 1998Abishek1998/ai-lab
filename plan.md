@@ -13,7 +13,7 @@ Each step reuses the files before it. Same rule as the rest of the repo: plain P
 | 4 | Classifier (softmax + cross-entropy) | softmax + step 1 | done (`apps/classify.py`) |
 | 5 | Recommendation engine | vectors, matrices, gradients | done (`apps/recommend.py`) |
 | 6 | Tiny character-level language model + attention | everything | done (`apps/tiny_lm.py`) |
-| 7 | Ship one as a service | any of the above | todo |
+| 7 | Ship one as a service | any of the above | done (`api/`, `Dockerfile`, `docker-compose.yml`) |
 
 ---
 
