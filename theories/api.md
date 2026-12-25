@@ -271,14 +271,14 @@ Startup loads the model (~90 MB) and embeds every entry, a few seconds per worke
 
 ## POST /generate
 
-Continues a prompt with `apps/tiny_lm.py`, the character-level model with one attention head. It writes one character at a time: softmax over the next character, sample, feed it back in. It sees only the last 32 characters. Trained on `theories/*.md`, so it writes markdown-looking text with half-formed words, not sentences.
+Continues a prompt with `apps/tiny_lm.py`, the byte-level model with one attention head. It writes one UTF-8 byte at a time: softmax over the 256 possible bytes, sample, feed it back in. It sees only the last 32 bytes. Trained by default on `theories/*.md`, so it writes markdown-looking text with half-formed words, not sentences. To serve a model of other text, run `python3 -m apps.tiny_lm your.txt` and restart the server.
 
 ### Request body
 
 | Field | Type | Default | Rule |
 |---|---|---|---|
-| `prompt` | string | required | 1 to 500 characters, not trimmed. Every character must appear in the training text |
-| `length` | int | `200` | 1 to 1,000 new characters |
+| `prompt` | string | required | 1 to 500 characters, not trimmed. Any language or emoji: it is read as bytes |
+| `length` | int | `200` | 1 to 1,000 new bytes. ASCII is one byte per character, other characters 2 to 4 |
 | `temperature` | float | `0.8` | above 0, at most 2. Low = safer, repetitive. High = wilder, more typos |
 | `seed` | int | none | 0 or more. Same seed and inputs, same text. Leave out for a new sample each call |
 
@@ -287,7 +287,7 @@ Continues a prompt with `apps/tiny_lm.py`, the character-level model with one at
 | Field | Type | Meaning |
 |---|---|---|
 | `prompt` | string | The prompt, as sent |
-| `text` | string | Only the new characters, `length` of them |
+| `text` | string | Only the new bytes, decoded. A byte sequence that isn't valid UTF-8 shows as `�` |
 
 ### Examples
 
@@ -297,11 +297,11 @@ curl -X POST https://127.0.0.1:8443/generate \
   -d '{"prompt": "The ", "length": 60, "seed": 0}'
 ```
 
-Returns `"pea topless\n- Example: `ch²`**: `k`\n***: `ande patoes cent 1"`.
+Returns `"pa  topress\n|\n| `ald aron | `ing the tred ples ratins fimme"`.
 
 ### Performance
 
-One forward pass per new character, about 0.12 s for 1,000. No cache: without a seed every call is a new sample.
+One forward pass per new byte, about 0.12 s for 1,000. No cache: without a seed every call is a new sample.
 
 ## POST /recommend
 
@@ -403,7 +403,6 @@ A request costs about 370 µs, almost all of it HTTP, JSON and validation. The m
 | `/search {"question": 42}` | not a string |
 | `/recommend {"user": -1}` or `{"user": "3"}` | must be an int, 0 or more |
 | `/recommend {"n": 51}` | n must be 1 to 50 |
-| `/generate {"prompt": "日本"}` | characters not in the training text (names up to 10 of them) |
 | `/generate {"prompt": "a", "length": 1001}` | length must be 1 to 1,000 |
 | `/generate {"prompt": "a", "temperature": 0}` | temperature must be above 0 and at most 2 |
 
