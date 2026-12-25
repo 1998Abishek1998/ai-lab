@@ -263,7 +263,7 @@ print("recommend bad inputs: 422, unknown ids: 404")
 r = post("/generate", {"prompt": "The ", "length": 100, "seed": 0})
 assert r.status_code == 200, r.text
 gen = r.json()
-assert gen["prompt"] == "The " and len(gen["text"]) == 100
+assert gen["prompt"] == "The " and 0 < len(gen["text"]) <= 100   # 100 bytes; a non-ASCII char is 2-4 of them
 print("generate, 'The ':", repr(gen["text"][:60]))
 assert post("/generate", {"prompt": "The ", "length": 100, "seed": 0}).json() == gen, "same seed, same text"
 assert post("/generate", {"prompt": "The ", "length": 100, "seed": 1}).json() != gen
@@ -275,8 +275,10 @@ assert common > 600
 
 # prompt longer than the model's 32-char context: still works, uses the last 32
 assert post("/generate", {"prompt": "x" * 500, "length": 1}).status_code == 200
-r = post("/generate", {"prompt": "naïve 日本"})
-assert r.status_code == 422 and "日" in r.json()["detail"][0]["msg"], r.text
+# bytes, not characters: any language or emoji works, even ones never in the training text
+r = post("/generate", {"prompt": "naïve 日本 🙂", "length": 50, "seed": 0})
+assert r.status_code == 200 and r.json()["prompt"] == "naïve 日本 🙂", r.text
+print("generate, unicode prompt:", repr(r.json()["text"][:40]))
 for bad in [{}, {"prompt": ""}, {"prompt": "a" * 501}, {"prompt": 42}, {"prompt": "a", "length": 0},
             {"prompt": "a", "length": 1001}, {"prompt": "a", "temperature": 0}, {"prompt": "a", "temperature": 2.5},
             {"prompt": "a", "seed": -1}, {"prompt": "a", "lenght": 5}]:
