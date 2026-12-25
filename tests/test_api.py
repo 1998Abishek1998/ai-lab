@@ -41,6 +41,7 @@ assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers={}
 assert post("/delivery/batch", {"deliveries": []}, headers={}).status_code == 401
 assert post("/classify/batch", {"images": []}, headers={}).status_code == 401
 assert post("/search", {"question": "angle"}, headers={}).status_code == 401
+assert post("/generate", {"prompt": "The "}, headers={}).status_code == 401
 assert post("/recommend", {"user": 0}, headers={}).status_code == 401
 assert post("/recommend/similar", {"item": 0}, headers={}).status_code == 401
 # key is checked before the body is read: junk without a key is 401, not 422
@@ -257,6 +258,30 @@ for path, bad in [("/recommend", {"user": -1}), ("/recommend", {"user": "3"}), (
                   ("/recommend", {"usr": 3}), ("/recommend/similar", {}), ("/recommend/similar", {"item": -1})]:
     assert post(path, bad).status_code == 422, (path, bad)
 print("recommend bad inputs: 422, unknown ids: 404")
+
+# ---------- /generate ----------
+r = post("/generate", {"prompt": "The ", "length": 100, "seed": 0})
+assert r.status_code == 200, r.text
+gen = r.json()
+assert gen["prompt"] == "The " and len(gen["text"]) == 100
+print("generate, 'The ':", repr(gen["text"][:60]))
+assert post("/generate", {"prompt": "The ", "length": 100, "seed": 0}).json() == gen, "same seed, same text"
+assert post("/generate", {"prompt": "The ", "length": 100, "seed": 1}).json() != gen
+
+# more like the training text than random: mostly lowercase letters and spaces, as in the notes
+common = sum(c.islower() or c == " " for c in post("/generate", {"prompt": "a", "length": 1000, "seed": 2}).json()["text"])
+print(f"generate, 1,000 chars: {common / 10:.0f}% lowercase or space")
+assert common > 600
+
+# prompt longer than the model's 32-char context: still works, uses the last 32
+assert post("/generate", {"prompt": "x" * 500, "length": 1}).status_code == 200
+r = post("/generate", {"prompt": "naïve 日本"})
+assert r.status_code == 422 and "日" in r.json()["detail"][0]["msg"], r.text
+for bad in [{}, {"prompt": ""}, {"prompt": "a" * 501}, {"prompt": 42}, {"prompt": "a", "length": 0},
+            {"prompt": "a", "length": 1001}, {"prompt": "a", "temperature": 0}, {"prompt": "a", "temperature": 2.5},
+            {"prompt": "a", "seed": -1}, {"prompt": "a", "lenght": 5}]:
+    assert post("/generate", bad).status_code == 422, bad
+print("generate bad inputs: 422")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})
