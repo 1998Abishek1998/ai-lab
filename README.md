@@ -8,7 +8,7 @@ Every file runs its own checks and prints `ok` when every assert passes.
 ```
 python3 -m venv .venv            # first time only
 source .venv/bin/activate
-pip install -r requirements.txt  # first time only
+pip install -r requirements.txt  # first time only; pinned. requirements-server.txt is the server's subset
 ```
 
 ## Files
@@ -24,6 +24,8 @@ pip install -r requirements.txt  # first time only
 | `apps/tiny_lm.py` | Byte-level language model (any language), embeddings + one causal attention head, hand-written backprop. Test loss per byte 2.55 vs bigram 2.88 vs random 5.55, prints a sample | `python3 -m apps.tiny_lm [file ...]` (default: the notes; also saves the model) |
 | `api/` | One FastAPI server for the apps, behind an API key. Batch endpoints, cache, load shedding | see below |
 | `Dockerfile` | Serving image: API plus trained weights, production uvicorn flags | `docker build -t ai-lab .` |
+| `docker-compose.yml`, `deploy/nginx.conf` | Production layout: nginx (TLS, rate limits, body cap) in front of the API and a separate `/search` service | `docker compose up --build -d` |
+| `.github/workflows/ci.yml` | Every push: maths checks, API tests, image build and health check | runs on GitHub |
 | `tests/test_api.py` | Calls every endpoint with good, bad and unauthorised inputs | `python3 -m tests.test_api` |
 
 ## API

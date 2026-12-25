@@ -1,0 +1,45 @@
+# Production layout on one machine:
+#   nginx   :443  TLS, rate limits, body cap        (deploy/nginx.conf)
+#   api           every endpoint except /search     (light: numpy models, a few MB)
+#   search        /search only                      (heavy: torch + embedding model per worker)
+# Only nginx is reachable from outside.
+#
+# Run:  export API_KEYS="shop=<key>,mobile=<key>"     (or API_KEY, or put them in .env)
+#       GIT_SHA=$(git rev-parse HEAD) docker compose up --build -d
+x-app: &app
+  build:
+    context: .
+    args:
+      GIT_SHA: ${GIT_SHA:-unknown}
+  image: ai-lab
+  restart: unless-stopped
+  environment: &env
+    API_KEY: ${API_KEY:-}
+    API_KEYS: ${API_KEYS:-}
+    FORWARDED_ALLOW_IPS: "*"   # safe: only nginx can reach these containers
+
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *env
+      ROUTES: anomaly,classify,delivery,generate,recommend
+      WORKERS: 4
+
+  search:
+    <<: *app
+    environment:
+      <<: *env
+      ROUTES: search
+      WORKERS: 2   # each worker holds its own copy of the model
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      api: {condition: service_healthy}
+      search: {condition: service_healthy}

@@ -1,0 +1,11 @@
+# What the API server needs, pinned: a rebuild next month installs the same versions.
+# The Dockerfile installs torch first (CPU wheel, its own index), then this file.
+# Upgrade: bump a version here, run python3 -m tests.test_api, commit.
+# ponytail: direct deps and the ones FastAPI/transformers lean on; a full lock (pip-tools/uv) if a sub-dependency ever breaks a build
+numpy==2.5.5
+fastapi==0.168.4
+starlette==1.11.2
+pydantic==2.14.4
+uvicorn[standard]==0.58.0
+sentence-transformers==6.3.0  # embeddings for /search
+transformers==5.27.1

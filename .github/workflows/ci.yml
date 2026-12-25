@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"   # same as the Dockerfile
+          cache: pip
+      - name: Install
+        run: |
+          pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-all-MiniLM-L6-v2
+      - name: Maths checks (each prints ok)
+        env:
+          MPLBACKEND: Agg
+        run: for f in utils/*.py; do python -m "utils.$(basename "$f" .py)"; done
+      - name: API tests (uses the committed weights; nothing is retrained)
+        run: python -m tests.test_api
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --build-arg GIT_SHA=${{ github.sha }} -t ai-lab .
+      - name: Start it and check health
+        run: |
+          docker run -d --name api -p 8000:8000 -e API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))") ai-lab
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8000/health && exit 0; sleep 2; done
+          docker logs api; exit 1

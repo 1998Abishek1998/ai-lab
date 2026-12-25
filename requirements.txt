@@ -1,7 +1,6 @@
-numpy
-matplotlib
-fastapi
-uvicorn[standard]
-httpx  # only for test_api.py
-sentence-transformers  # embeddings for apps/search.py and /search (pulls in torch)
-scikit-learn  # digits dataset: training (apps/classify.py) and test_api.py, not the server
+# Everything for this repo: the server, plus training, plots and tests.
+-r requirements-server.txt
+torch==2.16.0
+matplotlib==3.11.2
+scikit-learn==1.10.0  # digits dataset: training (apps/classify.py) and test_api.py, not the server
+httpx==0.29.0  # only for test_api.py
