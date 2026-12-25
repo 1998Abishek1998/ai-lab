@@ -23,13 +23,13 @@ api/
     config.py           settings from env: API_KEY, body cap, limits, batch cap, cache size, unsure threshold
     security.py         API key check, body size cap, 422 handler that never echoes input
   routes/               URL path, HTTP method, auth. Nothing else
-    health.py  anomaly.py  classify.py  delivery.py  recommend.py  search.py
+    health.py  anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
   controllers/          request schema in -> call service -> response schema out
-    anomaly.py  classify.py  delivery.py  recommend.py  search.py
+    anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
   services/             the models as the server uses them (weights loaded once)
-    anomaly.py  classifier.py  delivery.py  recommend.py  search.py
+    anomaly.py  classifier.py  delivery.py  generate.py  recommend.py  search.py
   schemas/              request and response models: every validation rule lives here
-    common.py  anomaly.py  classify.py  delivery.py  recommend.py  search.py
+    common.py  anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
 apps/                   the maths and training, runnable on their own (python3 -m apps.classify)
 tests/test_api.py       calls every endpoint, in-process or against a live server
 ```
@@ -269,6 +269,40 @@ Search always returns `k` entries, even for an off-topic question. Low scores (b
 
 Startup loads the model (~90 MB) and embeds every entry, a few seconds per worker. A request is one question embedding (milliseconds) plus one small matmul. Each worker keeps an `lru_cache` of the top 20 for 10,000 recent questions, so a repeat question with any `k` skips the model. The glossary is read at startup: restart the server after editing it.
 
+## POST /generate
+
+Continues a prompt with `apps/tiny_lm.py`, the character-level model with one attention head. It writes one character at a time: softmax over the next character, sample, feed it back in. It sees only the last 32 characters. Trained on `theories/*.md`, so it writes markdown-looking text with half-formed words, not sentences.
+
+### Request body
+
+| Field | Type | Default | Rule |
+|---|---|---|---|
+| `prompt` | string | required | 1 to 500 characters, not trimmed. Every character must appear in the training text |
+| `length` | int | `200` | 1 to 1,000 new characters |
+| `temperature` | float | `0.8` | above 0, at most 2. Low = safer, repetitive. High = wilder, more typos |
+| `seed` | int | none | 0 or more. Same seed and inputs, same text. Leave out for a new sample each call |
+
+### Response
+
+| Field | Type | Meaning |
+|---|---|---|
+| `prompt` | string | The prompt, as sent |
+| `text` | string | Only the new characters, `length` of them |
+
+### Examples
+
+```
+curl -X POST https://127.0.0.1:8443/generate \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"prompt": "The ", "length": 60, "seed": 0}'
+```
+
+Returns `"pea topless\n- Example: `ch²`**: `k`\n***: `ande patoes cent 1"`.
+
+### Performance
+
+One forward pass per new character, about 0.12 s for 1,000. No cache: without a seed every call is a new sample.
+
 ## POST /recommend
 
 Matrix factorisation from `apps/recommend.py`: every user and item has a learned vector (8 numbers) plus a bias, and a predicted rating is `mu + bu[user] + bi[item] + U[user] . V[item]`. Trained on fake ratings (2,000 users, 1,000 items, 6 hidden genres) with `python3 -m apps.recommend`, which saves `apps/recommend_weights.npz`. The server loads it once.
@@ -369,6 +403,9 @@ A request costs about 370 µs, almost all of it HTTP, JSON and validation. The m
 | `/search {"question": 42}` | not a string |
 | `/recommend {"user": -1}` or `{"user": "3"}` | must be an int, 0 or more |
 | `/recommend {"n": 51}` | n must be 1 to 50 |
+| `/generate {"prompt": "日本"}` | characters not in the training text (names up to 10 of them) |
+| `/generate {"prompt": "a", "length": 1001}` | length must be 1 to 1,000 |
+| `/generate {"prompt": "a", "temperature": 0}` | temperature must be above 0 and at most 2 |
 
 ## Testing
 

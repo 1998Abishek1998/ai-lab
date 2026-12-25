@@ -21,7 +21,7 @@ pip install -r requirements.txt  # first time only
 | `apps/search.py` | Semantic search over the glossary: local embeddings, normalise once, `M @ q`, top-k | `python3 -m apps.search "your question"` |
 | `apps/recommend.py` | Recommender: matrix factorisation with biases, sparse gradients, Adam, early stopping, recall@10 1.7× a best-rated list | `python3 -m apps.recommend` (also saves the model) |
 | `apps/classify.py` | Digit classifier, `64 → 32 → 10` net from scratch, 98.3% test accuracy | `python3 -m apps.classify` (also saves the model) |
-| `apps/tiny_lm.py` | Character-level language model, embeddings + one causal attention head, hand-written backprop. Test loss 2.47 vs bigram 2.78 vs random 4.77, prints a sample | `python3 -m apps.tiny_lm` |
+| `apps/tiny_lm.py` | Character-level language model, embeddings + one causal attention head, hand-written backprop. Test loss 2.47 vs bigram 2.78 vs random 4.77, prints a sample | `python3 -m apps.tiny_lm` (also saves the model) |
 | `api/` | One FastAPI server for the apps, behind an API key. Batch endpoints, cache, load shedding | see below |
 | `Dockerfile` | Serving image: API plus trained weights, production uvicorn flags | `docker build -t ai-lab .` |
 | `tests/test_api.py` | Calls every endpoint with good, bad and unauthorised inputs | `python3 -m tests.test_api` |
@@ -32,6 +32,7 @@ pip install -r requirements.txt  # first time only
 python3 -m apps.classify    # train once, saves apps/classify_weights.npz
 python3 -m apps.recommend   # train once, saves apps/recommend_weights.npz
 python3 -m apps.train       # train once, saves apps/delivery_weights.npz
+python3 -m apps.tiny_lm     # train once, saves apps/tiny_lm_weights.npz
 export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
 uvicorn api.main:app --reload  # docs at http://127.0.0.1:8000/docs
 python3 -m tests.test_api      # prints ok
