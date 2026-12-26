@@ -70,20 +70,34 @@ def take(cols, idx):
 
 def zone_of(cols):
     """Zone names, with every way an export marks "missing" (None, NaN, "") as "unknown"."""
-    return np.array([z if isinstance(z, str) and z else "unknown" for z in cols["zone"]], dtype=object)
+    return np.where(missing(cols["zone"]), "unknown", cols["zone"]).astype(object)
+
+
+# no fill value makes sense for these: a row missing one is dropped
+REQUIRED = ["created_at", "distance_km", "hour", "weekday", "minutes"]
+
+
+def missing(values):
+    """True where a value is absent: NaN in number columns; None, NaN or "" in text columns."""
+    if values.dtype == object:
+        return np.array([not (isinstance(v, str) and v) for v in values])
+    return np.isnan(values.astype(float))
 
 
 def explore(cols):
     m = cols["minutes"]
-    print(f"rows {len(m)}  negative {(m <= 0).sum()}  over 6 h {(m > MAX_MINUTES).sum()}  "
-          f"missing weight {np.isnan(cols['weight_kg']).sum()}  "
-          f"missing zone {(zone_of(cols) == 'unknown').sum()}")
+    print(f"rows {len(m)}  negative {(m <= 0).sum()}  over 6 h {(m > MAX_MINUTES).sum()}")
+    print("missing  " + "  ".join(f"{k} {missing(v).sum()}" for k, v in cols.items()))
 
 
 def clean(cols):
-    """Drop impossible labels only. Missing features are filled later, from training stats."""
+    """Drop impossible labels and rows missing a required column.
+    Missing weight, zone and payment are filled later, from training stats."""
     m = cols["minutes"]
-    return take(cols, (m > 0) & (m <= MAX_MINUTES))
+    keep = (m > 0) & (m <= MAX_MINUTES)          # NaN minutes fail both, so they go too
+    for k in REQUIRED:
+        keep &= ~missing(cols[k])
+    return take(cols, keep)
 
 
 # ============================================================
@@ -244,7 +258,11 @@ if __name__ == "__main__":
     explore(raw)
     cols = clean(raw)
     assert len(raw["minutes"]) - len(cols["minutes"]) == n_bad   # dropped exactly what was injected
-    assert (cols["minutes"] > 0).all() and not np.isnan(cols["minutes"]).any()
+    assert (cols["minutes"] > 0).all() and not any(missing(cols[k]).any() for k in REQUIRED)
+    broken = take(raw, np.arange(4))
+    broken["distance_km"] = np.array([np.nan, 3.0, 3.0, 3.0])
+    broken["minutes"] = np.array([30.0, np.nan, 30.0, 30.0])
+    assert len(clean(broken)["minutes"]) == 2                    # no distance, no label: both dropped
 
     # one-hot groups: each row sums to 1, an unseen category to 0
     assert np.array_equal(one_hot(["a", "b", "z"], ["a", "b"]).sum(axis=1), [1, 1, 0])

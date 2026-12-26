@@ -51,6 +51,8 @@ Not written to CSV: columns stay a dict of numpy arrays. A real export loads int
 
 - Print counts: rows, negatives, over 6 hours, missing per column. Histogram of cleaned minutes goes in the same PNG as the loss curves.
 - Drop: minutes ≤ 0, minutes > 6 h (that's data errors, not slow deliveries).
+- Drop: rows missing `created_at`, distance, hour, weekday or minutes. No fill value makes sense for these. The synthetic data has none; a real export might.
+- "Missing" means NaN in number columns, and `None`, NaN or `""` in text columns (`missing()`), so a CSV export is read the same way.
 - Missing weight: fill with the **training** median, and add a `weight_missing` 0/1 column.
 - Missing zone: its own category, `"unknown"`.
 - Asserts: no negatives or NaN left, and the dropped count matches the number injected.
