@@ -16,6 +16,7 @@ Every term used in the Python files and the API: what it means, then a small exa
 12. [Delivery-time net](#12-delivery-time-net) (`apps/train.py`)
 13. [Semantic search](#13-semantic-search) (`apps/search.py`)
 14. [Recommendation engine](#14-recommendation-engine) (`apps/recommend.py`)
+15. [Tabular regression](#15-tabular-regression) (`apps/delivery_v2.py`)
 
 ## 1. Vectors
 
@@ -571,3 +572,44 @@ The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
 
 **Popularity baseline**: show everyone the same list of best-rated items. A personal recommender has to beat it.
 - Example: recall@10 is 0.054 for the model and 0.031 for the best-rated list.
+
+## 15. Tabular regression
+
+**Features and labels**: features are the inputs a model sees, and the label is the answer it learns to predict. Supervised learning means every training row has its label.
+- Example: distance, zone, hour, weekday, weight and payment are the features. Minutes from pickup to delivery is the label.
+
+**Data cleaning** (`clean`): dropping rows whose label is impossible, before training. They're recording errors, not hard cases, and squared error lets one of them swamp thousands of normal rows.
+- Example: a 3-day "delivery" (an order never closed) is 4,320 minutes, so a model predicting 30 misses by 4,290. Squared, that one miss outweighs 20,000 rows that miss by 30 minutes.
+
+**One-hot encoding** (`one_hot`): one 0/1 column per category, so the model gets no fake order. Coding zones as 0, 1, 2 would claim zone 2 is "twice" zone 1.
+- Example: payments `[card, cash, wallet]`. "cash" becomes `[0, 1, 0]`. A category never seen in training becomes `[0, 0, 0]`.
+
+**Missing indicator** (`weight_missing`): fill a missing value with the training median, and add a 0/1 column saying it was missing. The model can then learn whether being missing matters.
+- Example: weights `[2, NaN, 4]` become `[2, 3, 4]` plus a missing column `[0, 1, 0]`.
+
+**Cyclical encoding**: turn hour of day into `sin` and `cos` of `2π · hour / 24`, so the end of the day sits next to the start.
+- Example: 23:00 and 01:00 are 22 apart as plain numbers. As `(sin, cos)` they are `(-0.26, 0.97)` and `(0.26, 0.97)`, close together.
+
+**Per-group baseline**: predict the training median of the row's group instead of one number for everyone. It's a fairer bar to beat than the overall median.
+- Example: median 39 min in the centre and 24 min in the suburbs. A suburb order gets a guess of 24.
+
+**Ridge regression**: linear regression plus L2 regularisation, with the strength `alpha` picked on the validation set. It helps when there are few rows or many columns.
+- Example: with 30,000 rows and ~20 columns, alpha 10 gives the same MAE as plain linear regression, 5.48. There's nothing to overfit.
+
+**Gradient-boosted trees** (`HistGradientBoostingRegressor`): a sum of small decision trees, each fitted to the errors left by the trees before it. Trees split on thresholds, so they find interactions and step changes that one weight per feature can't.
+- Example: rush hour adds more time in the centre than in the suburbs. Linear regression stops at 5.48 MAE and boosting gets 4.17.
+
+**Interaction**: one feature's effect depends on another's. A linear model adds effects up, so it can't represent it without a hand-made product column.
+- Example: rush hour adds 15 min in the centre (`10 × 1.5`) and 4 min in the suburbs (`10 × 0.4`).
+
+**Time-based split** (`time_split`): train on older rows and test on the newest, the way a model runs in production. A random split lets the model see the future.
+- Example: months 1–8 train, 9–10 validation, 11–12 test.
+
+**Drift**: the data changes over time, so a model trained on the past is off on the present. Only a time-based split shows it.
+- Example: delivery times creep up 1% a month. On the newest months, boosting's predictions come out 2.28 min too low.
+
+**Mean error (prediction bias)**: the average of `actual - predicted`. Near 0 means misses cancel out; far from 0 means the model is wrong in one direction. MAE can stay flat while this moves, so check both.
+- Example: misses `[+3, -3]` give mean error 0 and MAE 3. Misses `[+3, +3]` give mean error 3 and MAE 3.
+
+**Learning-rate limit**: gradient descent is stable only while `lr < 2 / (steepest curvature of the loss)`. Unscaled columns make the loss steeper, so the same lr diverges.
+- Example: steepest curvature 3.6 for standardised features, 88.8 for raw kg and km. The limits are about 0.55 and 0.023, so lr 0.1 works only on the scaled ones.
