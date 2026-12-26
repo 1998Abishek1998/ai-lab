@@ -20,6 +20,7 @@ pip install -r requirements.txt  # first time only; pinned. requirements-server.
 | `apps/train.py` | Delivery-time net, `3 → 16 → 1` regression from scratch, test RMSE 3.05 min, saves a loss plot | `python3 -m apps.train` (also saves the model) |
 | `apps/search.py` | Semantic search over the glossary: local embeddings, normalise once, `M @ q`, top-k | `python3 -m apps.search "your question"` |
 | `apps/recommend.py` | Recommender: matrix factorisation with biases, sparse gradients, Adam, early stopping, recall@10 1.7× a best-rated list | `python3 -m apps.recommend` (also saves the model) |
+| `apps/delivery_v2.py` | Delivery time from 6 features (distance, zone, hour, weekday, weight, payment) on dirty synthetic data: cleaning, one-hot, baselines, GD vs LinearRegression, Ridge, HistGradientBoosting, random vs time split, break-it runs. Boosting MAE 4.2 min vs 10.4 per-zone baseline | `python3 -m apps.delivery_v2` (saves `assests/delivery_v2.png`) |
 | `apps/classify.py` | Digit classifier, `64 → 32 → 10` net from scratch, 98.3% test accuracy | `python3 -m apps.classify` (also saves the model) |
 | `apps/tiny_lm.py` | Byte-level language model (any language), embeddings + one causal attention head, hand-written backprop. Test loss per byte 2.55 vs bigram 2.88 vs random 5.55, prints a sample | `python3 -m apps.tiny_lm [file ...]` (default: the notes; also saves the model) |
 | `api/` | One FastAPI server for the apps, behind an API key. Batch endpoints, cache, load shedding | see below |
@@ -48,4 +49,5 @@ Scaling numbers and what to batch: [theories/api.md](theories/api.md#scaling).
 - [theories/notes.md](theories/notes.md): what each file taught, results and gotchas.
 - [theories/api.md](theories/api.md): API structure, security, endpoints, examples and errors.
 - [contexts/anomaly.md](contexts/anomaly.md): anomaly detection notes.
+- [contexts/delivery_v2.md](contexts/delivery_v2.md): delivery time v2 plan, results, and why the time split matters.
 - [plan.md](plan.md): what to build next.

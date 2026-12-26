@@ -417,6 +417,27 @@ Logits `[2.0, 1.0, 0.1]` for cat, dog, car give probabilities `[0.659, 0.242, 0.
 
 Rolling z-score anomaly detection. Full notes: [contexts/anomaly.md](../contexts/anomaly.md).
 
+## apps/delivery_v2.py
+
+Delivery time from 6 features on dirty synthetic data, from-scratch vs library models. Run `python3 -m apps.delivery_v2`. Full plan and results: [contexts/delivery_v2.md](../contexts/delivery_v2.md).
+
+```
+test MAE, minutes         random     time
+median per zone            10.36    10.99
+GD from scratch             5.48     5.51
+HistGradientBoosting        4.17     4.16
+```
+
+- Clean first: 150 negative durations and 60 never-closed orders (3 days) dropped. Left in, one 3-day row misses by ~4,290 minutes, and squared it outweighs thousands of normal rows.
+- Every fill value, mean, std, category list and per-zone median comes from the training rows only.
+- Linear models stop at 5.5 min: one weight per feature can't make rush hour hit the centre harder than the suburbs. Trees can.
+- The time split hides drift from MAE (4.17 vs 4.16) but the mean error shows it: +2.28 min on the newest months, +0.04 on a random split.
+
+Watch out for:
+- lr 1.0 diverges (loss 1,385 to 4e169). Unscaled kg and km diverge even at lr 0.1, because they make the loss ~25× steeper. Scale first.
+- A real export marks "missing" as `None`, NaN or `""`, and text columns can be plain `str` arrays, not `object`. `missing()` handles all of them; `== None` doesn't.
+- A training column with zero spread has std 0, and dividing by it fills the features with NaN. Use std 1 for it.
+
 ## apps/classify.py
 
 Digit classifier, `64 → 32 → 10` net (relu, then softmax), trained from scratch on sklearn's bundled 8×8 digits. Run `python3 -m apps.classify`.
