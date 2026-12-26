@@ -79,8 +79,9 @@ REQUIRED = ["created_at", "distance_km", "hour", "weekday", "minutes"]
 
 def missing(values):
     """True where a value is absent: NaN in number columns; None, NaN or "" in text columns."""
-    if values.dtype == object:
-        return np.array([not (isinstance(v, str) and v) for v in values])
+    values = np.asarray(values)
+    if values.dtype.kind in "OUS":   # object, or plain str/bytes arrays (np.array(["a"]), genfromtxt)
+        return np.array([not (isinstance(v, (str, bytes)) and v) for v in values], dtype=bool)
     return np.isnan(values.astype(float))
 
 
@@ -97,6 +98,8 @@ def clean(cols):
     keep = (m > 0) & (m <= MAX_MINUTES)          # NaN minutes fail both, so they go too
     for k in REQUIRED:
         keep &= ~missing(cols[k])
+    if not keep.any():
+        raise ValueError(f"no rows left after cleaning: all {len(m)} had bad minutes or missing {REQUIRED}")
     return take(cols, keep)
 
 
@@ -263,6 +266,12 @@ if __name__ == "__main__":
     broken["distance_km"] = np.array([np.nan, 3.0, 3.0, 3.0])
     broken["minutes"] = np.array([30.0, np.nan, 30.0, 30.0])
     assert len(clean(broken)["minutes"]) == 2                    # no distance, no label: both dropped
+    assert list(missing(np.array(["centre", ""]))) == [False, True]  # plain str array, as a CSV gives
+    try:
+        clean(take(broken, [0, 1]))
+        raise AssertionError("an empty result must fail loudly")
+    except ValueError:
+        pass
 
     # one-hot groups: each row sums to 1, an unseen category to 0
     assert np.array_equal(one_hot(["a", "b", "z"], ["a", "b"]).sum(axis=1), [1, 1, 0])
