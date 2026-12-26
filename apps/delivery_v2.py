@@ -68,11 +68,16 @@ def take(cols, idx):
 # Part 2: explore and clean
 # ============================================================
 
+def zone_of(cols):
+    """Zone names, with every way an export marks "missing" (None, NaN, "") as "unknown"."""
+    return np.array([z if isinstance(z, str) and z else "unknown" for z in cols["zone"]], dtype=object)
+
+
 def explore(cols):
     m = cols["minutes"]
     print(f"rows {len(m)}  negative {(m <= 0).sum()}  over 6 h {(m > MAX_MINUTES).sum()}  "
           f"missing weight {np.isnan(cols['weight_kg']).sum()}  "
-          f"missing zone {(cols['zone'] == None).sum()}")  # noqa: E711, elementwise
+          f"missing zone {(zone_of(cols) == 'unknown').sum()}")
 
 
 def clean(cols):
@@ -87,12 +92,13 @@ def clean(cols):
 
 def fit_stats(cols):
     """Everything encode needs, from the TRAINING rows only, so nothing leaks from test."""
-    zone = np.where(cols["zone"] == None, "unknown", cols["zone"])  # noqa: E711
+    zone = zone_of(cols)
     w = cols["weight_kg"]
     w_med = np.nanmedian(w)
     num = numeric(cols, w_med)
     return {"zones": sorted(set(zone)), "payments": sorted(set(cols["payment"])),
-            "weight_median": w_med, "mean": num.mean(axis=0), "std": num.std(axis=0)}
+            "weight_median": w_med, "mean": num.mean(axis=0),
+            "std": np.where(num.std(axis=0) == 0, 1, num.std(axis=0))}  # constant column: no NaN
 
 
 def numeric(cols, weight_median):
@@ -111,7 +117,7 @@ def encode(cols, stats, scale=True):
     num = numeric(cols, stats["weight_median"])
     if scale:
         num = (num - stats["mean"]) / stats["std"]
-    zone = np.where(cols["zone"] == None, "unknown", cols["zone"])  # noqa: E711
+    zone = zone_of(cols)
     return np.hstack([num, one_hot(zone, stats["zones"]),
                       one_hot(cols["payment"], stats["payments"]),
                       one_hot(cols["weekday"], range(7))])
@@ -119,10 +125,11 @@ def encode(cols, stats, scale=True):
 
 def raw_features(cols):
     """For HistGradientBoosting's own categorical handling: codes, NaN left in (it handles them)."""
-    zone = np.array([-1 if z is None else int(np.flatnonzero(ZONES == z)[0]) for z in cols["zone"]])
-    pay = np.array([int(np.flatnonzero(PAYMENTS == p)[0]) for p in cols["payment"]])
-    return np.column_stack([cols["distance_km"], cols["weight_kg"], cols["hour"],
-                            cols["weekday"], np.where(zone < 0, np.nan, zone), pay]).astype(float)
+    def codes(values, names):   # unknown or missing -> NaN, which boosting treats as missing
+        index = {n: i for i, n in enumerate(names)}
+        return np.array([index.get(v, np.nan) for v in values], dtype=float)
+    return np.column_stack([cols["distance_km"], cols["weight_kg"], cols["hour"], cols["weekday"],
+                            codes(cols["zone"], ZONES), codes(cols["payment"], PAYMENTS)])
 
 
 # ============================================================
@@ -153,10 +160,10 @@ def mae(y, p):
 
 def per_zone_median(train_cols, cols):
     """Median minutes of each zone in training; an unseen zone falls back to the overall median."""
-    y = train_cols["minutes"]
+    y, z_tr = train_cols["minutes"], zone_of(train_cols)
     overall = np.median(y)
-    meds = {z: np.median(y[train_cols["zone"] == z]) for z in set(train_cols["zone"])}
-    return np.array([meds.get(z, overall) for z in cols["zone"]])
+    meds = {z: np.median(y[z_tr == z]) for z in set(z_tr)}
+    return np.array([meds.get(z, overall) for z in zone_of(cols)])
 
 
 GD_LR, GD_STEPS = 0.1, 2000
@@ -241,6 +248,15 @@ if __name__ == "__main__":
 
     # one-hot groups: each row sums to 1, an unseen category to 0
     assert np.array_equal(one_hot(["a", "b", "z"], ["a", "b"]).sum(axis=1), [1, 1, 0])
+    # what a real export can send: missing zone as NaN or "", unseen categories, no missing weights
+    odd = take(cols, np.arange(4))
+    odd["zone"] = np.array([np.nan, "", "moon", "centre"], dtype=object)
+    odd["payment"] = np.array(["card", "crypto", "cash", "wallet"], dtype=object)
+    assert list(zone_of(odd)) == ["unknown", "unknown", "moon", "centre"]
+    assert np.isnan(raw_features(odd)[:3, 4]).all() and np.isnan(raw_features(odd)[1, 5])
+    full_weight = take(cols, np.flatnonzero(~np.isnan(cols["weight_kg"]))[:500])
+    assert not np.isnan(encode(full_weight, fit_stats(full_weight))).any()
+
     stats = fit_stats(cols)
     X = encode(cols, stats)
     assert not np.isnan(X).any()
