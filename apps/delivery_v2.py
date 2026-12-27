@@ -146,13 +146,16 @@ def encode(cols, stats, scale=True):
                       one_hot(cols["weekday"], range(7))])
 
 
-def raw_features(cols):
-    """For HistGradientBoosting's own categorical handling: codes, NaN left in (it handles them)."""
-    def codes(values, names):   # unknown or missing -> NaN, which boosting treats as missing
+def raw_features(cols, stats):
+    """For HistGradientBoosting's own categorical handling: codes from the TRAINING categories
+    (missing is "unknown", its own code); a category unseen in training -> NaN, and weight NaN
+    stays in: boosting routes NaN down its own branch."""
+    def codes(values, names):
         index = {n: i for i, n in enumerate(names)}
         return np.array([index.get(v, np.nan) for v in values], dtype=float)
     return np.column_stack([cols["distance_km"], weight_of(cols), cols["hour"], cols["weekday"],
-                            codes(cols["zone"], ZONES), codes(cols["payment"], PAYMENTS)])
+                            codes(zone_of(cols), stats["zones"]),
+                            codes(zone_of(cols, "payment"), stats["payments"])])
 
 
 # ============================================================
@@ -204,6 +207,7 @@ def run_all(cols, tr, va, te):
            "median per zone": mae(y_te, per_zone_median(c_tr, c_te))}
 
     w, b, losses = train(X_tr, y_tr, lr=GD_LR, steps=GD_STEPS)
+    assert np.all(np.diff(losses) <= 1e-9), "lr 0.1 on scaled features must only go downhill"
     out["GD from scratch"] = mae(y_te, X_te @ w + b)
     out["LinearRegression"] = mae(y_te, LinearRegression().fit(X_tr, y_tr).predict(X_te))
 
@@ -218,8 +222,8 @@ def run_all(cols, tr, va, te):
     out["HistGradientBoosting"] = mae(y_te, p_hgb)
     out["bias"] = float((y_te - p_hgb).mean())   # + = too fast a promise: actual minutes above predicted
     hgb_cat = HistGradientBoostingRegressor(categorical_features=[4, 5], random_state=0)
-    hgb_cat.fit(raw_features(c_tr), y_tr)
-    out["HGB, native categories"] = mae(y_te, hgb_cat.predict(raw_features(c_te)))
+    hgb_cat.fit(raw_features(c_tr, stats), y_tr)
+    out["HGB, native categories"] = mae(y_te, hgb_cat.predict(raw_features(c_te, stats)))
     return out, losses
 
 
@@ -294,7 +298,10 @@ if __name__ == "__main__":
     csv_like["payment"] = csv_like["payment"].copy(); csv_like["payment"][0] = None
     csv_like["weight_kg"] = csv_like["weight_kg"].astype(object); csv_like["weight_kg"][1] = ""
     assert not np.isnan(encode(csv_like, fit_stats(csv_like))).any()
-    assert np.isnan(raw_features(odd)[:3, 4]).all() and np.isnan(raw_features(odd)[1, 5])
+    raw_odd, odd_stats = raw_features(odd, fit_stats(cols)), fit_stats(cols)
+    unknown = odd_stats["zones"].index("unknown")
+    assert list(raw_odd[:2, 4]) == [unknown, unknown] and np.isnan(raw_odd[2, 4])   # "moon": unseen
+    assert np.isnan(raw_odd[1, 5]) and not np.isnan(raw_odd[[0, 2, 3], 5]).any()      # "crypto": unseen
     full_weight = take(cols, np.flatnonzero(~np.isnan(cols["weight_kg"]))[:500])
     assert not np.isnan(encode(full_weight, fit_stats(full_weight))).any()
 
