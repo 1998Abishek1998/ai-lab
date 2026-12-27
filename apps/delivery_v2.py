@@ -212,7 +212,8 @@ def run_all(cols, tr, va, te):
     out["LinearRegression"] = mae(y_te, LinearRegression().fit(X_tr, y_tr).predict(X_te))
 
     alpha = min([0.1, 1, 10, 100], key=lambda a: mae(y_va, Ridge(alpha=a).fit(X_tr, y_tr).predict(X_va)))
-    out[f"Ridge (alpha={alpha})"] = mae(y_te, Ridge(alpha=alpha).fit(X_tr, y_tr).predict(X_te))
+    out["ridge_alpha"] = alpha
+    out["Ridge"] = mae(y_te, Ridge(alpha=alpha).fit(X_tr, y_tr).predict(X_te))
 
     # boosting settings chosen on validation too (0.1 is sklearn's default); test stays untouched
     fits = {lr: HistGradientBoostingRegressor(learning_rate=lr, random_state=0).fit(X_tr, y_tr)
@@ -338,13 +339,19 @@ if __name__ == "__main__":
         if name == "random":
             gd_curve = curve
 
+    # one table, same rows for both splits; settings chosen on validation shown as random / time
+    SETTINGS = {"Ridge": "ridge_alpha", "HistGradientBoosting": "hgb_lr"}
+    rows = [m for m in results["random"] if m not in ("bias", *SETTINGS.values())]
+    assert rows == [m for m in results["time"] if m not in ("bias", *SETTINGS.values())]
     print("--- test MAE, minutes ---")
-    print(f"{'model':<26} {'random':>8} {'time':>8}")
-    for model in [m for m in results["random"] if m not in ("bias", "hgb_lr")]:
-        r = results["random"][model]
-        # Ridge's alpha can differ between splits: match by prefix
-        t = next(v for k, v in results["time"].items() if k.split(" (")[0] == model.split(" (")[0])
-        print(f"{model:<26} {r:>8.2f} {t:>8.2f}")
+    print(f"{'model':<38} {'MAE random':>10} {'MAE time':>10}")
+    for model in rows:
+        label = model
+        if model in SETTINGS:
+            name = "alpha" if model == "Ridge" else "lr"
+            r_set, t_set = (results[sp][SETTINGS[model]] for sp in ("random", "time"))
+            label += f" ({name}={r_set}" + ("" if r_set == t_set else f" / {t_set}") + ")"
+        print(f"{label:<38} {results['random'][model]:>10.2f} {results['time'][model]:>10.2f}")
 
     for split_name, res in results.items():
         hgb = res["HistGradientBoosting"]
@@ -368,8 +375,6 @@ if __name__ == "__main__":
     # drift: newest months are slower than anything in training, so the time split under-predicts.
     # MAE barely moves (the skewed delays put the MSE fit above the median, the shift lands nearer it):
     # the bias is what shows it
-    print(f"boosting learning_rate chosen on validation: random {results['random']['hgb_lr']}, "
-          f"time {results['time']['hgb_lr']}")
     print(f"boosting bias (actual - predicted): random {results['random']['bias']:+.2f}, "
           f"time {results['time']['bias']:+.2f}")
     assert abs(results["random"]["bias"]) < 0.5 and results["time"]["bias"] > 1.5
