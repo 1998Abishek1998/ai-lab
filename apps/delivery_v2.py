@@ -298,7 +298,20 @@ if __name__ == "__main__":
     stats = fit_stats(cols)
     X = encode(cols, stats)
     assert not np.isnan(X).any()
-    assert np.allclose(X[:, 5:5 + len(stats["zones"])].sum(axis=1), 1)
+    # each one-hot group (zone, payment, weekday) sums to 1 per row; unseen categories to 0
+    nz, n_pay = len(stats["zones"]), len(stats["payments"])
+    groups = [slice(5, 5 + nz), slice(5 + nz, 5 + nz + n_pay), slice(5 + nz + n_pay, 5 + nz + n_pay + 7)]
+    assert X.shape[1] == groups[-1].stop
+    for g in groups:
+        assert np.allclose(X[:, g].sum(axis=1), 1)
+    X_odd = encode(odd, stats)   # zones: NaN, "", "moon", centre; payments: card, crypto, cash, wallet
+    assert list(X_odd[:, groups[0]].sum(axis=1)) == [1, 1, 0, 1]   # NaN and "" are "unknown", a training category
+    assert list(X_odd[:, groups[1]].sum(axis=1)) == [1, 0, 1, 1]
+    # train-only stats: training columns standardise to mean 0, std 1 (weights filled with the median)
+    assert np.allclose(X[:, :5].mean(axis=0), 0) and np.allclose(X[:, :5].std(axis=0), 1)
+    # hour as sin/cos: 23:00 sits next to 01:00, not 22 hours away
+    late, early, noon = (encode({**odd, "hour": np.full(4, h)}, stats)[0, 3:5] for h in (23, 1, 12))
+    assert np.linalg.norm(late - early) < np.linalg.norm(late - noon) / 3
 
     results = {}
     for name, (tr, va, te) in {"random": random_split(len(cols["minutes"])),
