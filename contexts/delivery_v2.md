@@ -117,7 +117,7 @@ Plot: loss curves for lr ×1, ×10 and unscaled on one log-scale axis.
 - **Every statistic comes from training only** (fill values, means, stds, categories, per-zone medians). Otherwise the test set leaks into the model.
 - **MAE, not RMSE, as the headline.** It's in minutes and it's what a customer feels; the 10% long delays would dominate RMSE.
 - **Not in the API.** Serving needs a new schema and tests. Add it as `/delivery/v2` only once the results table says it's worth it.
-- **pandas?** Not installed. numpy structured arrays + `np.unique` cover the grouping. Add pandas only if the cleaning step gets painful.
+- **pandas?** Not in `requirements.txt` (it may be on your machine anyway; nothing imports it). A dict of numpy columns plus boolean masks covers the cleaning and the per-zone grouping. Add pandas only if the cleaning step gets painful.
 
 ## Results (seed 0, 30,000 orders, 29,790 after cleaning)
 
