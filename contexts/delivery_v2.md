@@ -124,19 +124,20 @@ Plot: loss curves for lr ×1, ×10 and unscaled on one log-scale axis.
 Cleaning dropped exactly the 210 injected bad rows (150 negative, 60 over 6 h). 587 missing weights and 301 missing zones were filled, not dropped.
 
 ```
-model                        random     time    (test MAE, minutes)
-mean baseline                 11.38    11.77
-median baseline               11.28    11.90
-median per zone               10.36    10.99
-GD from scratch                5.48     5.51
-LinearRegression               5.48     5.51
-Ridge (alpha=10)               5.48     5.51
-HistGradientBoosting           4.15     4.16
-HGB, native categories         4.15     4.16
+model                                  MAE random   MAE time
+mean baseline                               11.38      11.77
+median baseline                             11.28      11.90
+median per zone                             10.36      10.99
+GD from scratch                              5.48       5.51
+LinearRegression                             5.48       5.51
+Ridge (alpha=10 / 0.1)                       5.48       5.51
+HistGradientBoosting (lr=0.05 / 0.1)         4.15       4.16
+HGB, native categories                       4.15       4.16
 ```
 
 - **Boosting is 0.40× the per-zone baseline.** Linear models stop at 5.5: they can't make rush hour hit the centre harder than the suburbs, or make weight matter only past 10 kg.
 - **GD from scratch equals LinearRegression** to 2 decimals: same model, same minimum, reached by walking downhill instead of solving.
+- Settings in brackets were chosen on validation, shown as random / time.
 - **Ridge doesn't help here.** With 30,000 rows and ~20 columns there's nothing to overfit. It would matter at 500 rows or with hundreds of columns.
 
 ### What the learning rate does
