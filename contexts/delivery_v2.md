@@ -82,7 +82,7 @@ Not written to CSV: columns stay a dict of numpy arrays. A real export loads int
 
 ### 7. With the library
 
-`LinearRegression`, `Ridge` (alpha from `[0.1, 1, 10, 100]`, chosen on validation), and `HistGradientBoostingRegressor` (default settings, plus `categorical_features` on the raw columns as a second run).
+`LinearRegression`, `Ridge` (alpha from `[0.1, 1, 10, 100]`, chosen on validation), and `HistGradientBoostingRegressor` (`learning_rate` from `[0.05, 0.1, 0.2]` chosen on validation: 0.05 random, 0.1 time; plus `categorical_features` on the raw columns as a second run).
 
 ### 8. Results table
 
@@ -131,7 +131,7 @@ median per zone               10.36    10.99
 GD from scratch                5.48     5.51
 LinearRegression               5.48     5.51
 Ridge (alpha=10)               5.48     5.51
-HistGradientBoosting           4.17     4.16
+HistGradientBoosting           4.15     4.16
 HGB, native categories         4.15     4.16
 ```
 
@@ -149,7 +149,7 @@ Each step moves the weights `lr × gradient`. Too small and the loss falls slowl
 ### Time split vs random split
 
 The random split mixes all 12 months into train and test, so test looks just like train. The time split trains on months 1–8 and tests on 11–12, as it would run in production.
-- **MAE barely changes (4.17 vs 4.16), and that hides the problem.** Boosting under-predicts the newest months by **2.28 min** on average (random split: 0.04). The newest months are slower than anything it trained on (the 1%/month drift), and no feature tells it the date.
+- **MAE barely changes (4.15 vs 4.16), and that hides the problem.** Boosting under-predicts the newest months by **2.28 min** on average (random split: 0.04). The newest months are slower than anything it trained on (the 1%/month drift), and no feature tells it the date.
 - Why MAE doesn't show it: the long-delay tail puts the MSE fit above the median, so shifting reality upward lands nearer it. **Check the mean error, not just MAE.**
 - The median baseline beats the mean on the random split but loses on the time split (11.90 vs 11.77), for the same reason.
 - Fixes, not built: retrain monthly, add a "months since start" feature, or weight recent rows more.
