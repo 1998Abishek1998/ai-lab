@@ -210,8 +210,11 @@ def run_all(cols, tr, va, te):
     alpha = min([0.1, 1, 10, 100], key=lambda a: mae(y_va, Ridge(alpha=a).fit(X_tr, y_tr).predict(X_va)))
     out[f"Ridge (alpha={alpha})"] = mae(y_te, Ridge(alpha=alpha).fit(X_tr, y_tr).predict(X_te))
 
-    hgb = HistGradientBoostingRegressor(random_state=0).fit(X_tr, y_tr)
-    p_hgb = hgb.predict(X_te)
+    # boosting settings chosen on validation too (0.1 is sklearn's default); test stays untouched
+    fits = {lr: HistGradientBoostingRegressor(learning_rate=lr, random_state=0).fit(X_tr, y_tr)
+            for lr in [0.05, 0.1, 0.2]}
+    out["hgb_lr"] = min(fits, key=lambda lr: mae(y_va, fits[lr].predict(X_va)))
+    p_hgb = fits[out["hgb_lr"]].predict(X_te)
     out["HistGradientBoosting"] = mae(y_te, p_hgb)
     out["bias"] = float((y_te - p_hgb).mean())   # + = too fast a promise: actual minutes above predicted
     hgb_cat = HistGradientBoostingRegressor(categorical_features=[4, 5], random_state=0)
@@ -313,16 +316,24 @@ if __name__ == "__main__":
     late, early, noon = (encode({**odd, "hour": np.full(4, h)}, stats)[0, 3:5] for h in (23, 1, 12))
     assert np.linalg.norm(late - early) < np.linalg.norm(late - noon) / 3
 
+    # splits: disjoint, cover every row; random is 60/20/20, time keeps the future out of training
+    n = len(cols["minutes"])
+    splits = {"random": random_split(n), "time": time_split(cols)}
+    for tr, va, te in splits.values():
+        assert len(np.unique(np.concatenate([tr, va, te]))) == len(tr) + len(va) + len(te) == n
+    assert np.allclose([len(i) / n for i in splits["random"]], [0.6, 0.2, 0.2], atol=1e-3)
+    t_tr, t_va, t_te = (cols["created_at"][i] for i in splits["time"])
+    assert t_tr.max() < t_va.min() and t_va.max() < t_te.min()
+
     results = {}
-    for name, (tr, va, te) in {"random": random_split(len(cols["minutes"])),
-                               "time": time_split(cols)}.items():
+    for name, (tr, va, te) in splits.items():
         results[name], curve = run_all(cols, tr, va, te)
         if name == "random":
             gd_curve = curve
 
     print("--- test MAE, minutes ---")
     print(f"{'model':<26} {'random':>8} {'time':>8}")
-    for model in [m for m in results["random"] if m != "bias"]:
+    for model in [m for m in results["random"] if m not in ("bias", "hgb_lr")]:
         r = results["random"][model]
         # Ridge's alpha can differ between splits: match by prefix
         t = next(v for k, v in results["time"].items() if k.split(" (")[0] == model.split(" (")[0])
@@ -338,6 +349,8 @@ if __name__ == "__main__":
     # drift: newest months are slower than anything in training, so the time split under-predicts.
     # MAE barely moves (the skewed delays put the MSE fit above the median, the shift lands nearer it):
     # the bias is what shows it
+    print(f"boosting learning_rate chosen on validation: random {results['random']['hgb_lr']}, "
+          f"time {results['time']['hgb_lr']}")
     print(f"boosting bias (actual - predicted): random {results['random']['bias']:+.2f}, "
           f"time {results['time']['bias']:+.2f}")
     assert abs(results["random"]["bias"]) < 0.5 and results["time"]["bias"] > 1.5
