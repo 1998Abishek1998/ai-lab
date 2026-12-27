@@ -344,6 +344,18 @@ if __name__ == "__main__":
         assert hgb < 0.7 * res["median per zone"], split_name          # clearly beats the baseline
         assert hgb < res["LinearRegression"], split_name              # zone x rush needs trees
         assert abs(res["GD from scratch"] / res["LinearRegression"] - 1) < 0.02, split_name
+    # baselines: a zone missing from training falls back to the overall training median
+    no_airport = take(cols, np.flatnonzero(zone_of(cols) != "airport"))
+    probe = take(cols, [0])
+    probe["zone"] = np.array(["airport"], dtype=object)
+    assert per_zone_median(no_airport, probe)[0] == np.median(no_airport["minutes"])
+    probe["zone"] = np.array(["centre"], dtype=object)
+    assert per_zone_median(no_airport, probe)[0] == np.median(no_airport["minutes"][zone_of(no_airport) == "centre"])
+    # MAE on training: the median is the best constant, the mean is not
+    y_all = cols["minutes"]
+    assert mae(y_all, np.median(y_all)) < mae(y_all, y_all.mean())
+    for split_name, res in results.items():
+        assert res["median per zone"] < res["median baseline"], split_name   # zone carries signal
     # MAE's best constant is the median, but only when test looks like train: drift breaks it
     assert results["random"]["median baseline"] < results["random"]["mean baseline"]
     # drift: newest months are slower than anything in training, so the time split under-predicts.
