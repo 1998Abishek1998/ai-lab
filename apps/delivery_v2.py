@@ -68,9 +68,15 @@ def take(cols, idx):
 # Part 2: explore and clean
 # ============================================================
 
-def zone_of(cols):
-    """Zone names, with every way an export marks "missing" (None, NaN, "") as "unknown"."""
-    return np.where(missing(cols["zone"]), "unknown", cols["zone"]).astype(object)
+def zone_of(cols, key="zone"):
+    """Zone (or payment) names, with every way an export marks "missing" (None, NaN, "") as "unknown"."""
+    return np.where(missing(cols[key]), "unknown", cols[key]).astype(object)
+
+
+def weight_of(cols):
+    """Weight as floats, NaN where missing, even when a CSV gives it as text with ""."""
+    w = cols["weight_kg"]
+    return np.where(missing(w), np.nan, w).astype(float)
 
 
 # no fill value makes sense for these: a row missing one is dropped
@@ -81,7 +87,8 @@ def missing(values):
     """True where a value is absent: NaN in number columns; None, NaN or "" in text columns."""
     values = np.asarray(values)
     if values.dtype.kind in "OUS":   # object, or plain str/bytes arrays (np.array(["a"]), genfromtxt)
-        return np.array([not (isinstance(v, (str, bytes)) and v) for v in values], dtype=bool)
+        return np.array([v is None or v in ("", b"") or (isinstance(v, float) and np.isnan(v))
+                         for v in values], dtype=bool)
     return np.isnan(values.astype(float))
 
 
@@ -93,7 +100,7 @@ def explore(cols):
 
 def clean(cols):
     """Drop impossible labels and rows missing a required column.
-    Missing weight, zone and payment are filled later, from training stats."""
+    Missing weight is filled later with the training median; missing zone and payment become "unknown"."""
     m = cols["minutes"]
     keep = (m > 0) & (m <= MAX_MINUTES)          # NaN minutes fail both, so they go too
     for k in REQUIRED:
@@ -110,16 +117,15 @@ def clean(cols):
 def fit_stats(cols):
     """Everything encode needs, from the TRAINING rows only, so nothing leaks from test."""
     zone = zone_of(cols)
-    w = cols["weight_kg"]
-    w_med = np.nanmedian(w)
+    w_med = np.nanmedian(weight_of(cols))
     num = numeric(cols, w_med)
-    return {"zones": sorted(set(zone)), "payments": sorted(set(cols["payment"])),
+    return {"zones": sorted(set(zone)), "payments": sorted(set(zone_of(cols, "payment"))),
             "weight_median": w_med, "mean": num.mean(axis=0),
             "std": np.where(num.std(axis=0) == 0, 1, num.std(axis=0))}  # constant column: no NaN
 
 
 def numeric(cols, weight_median):
-    w = cols["weight_kg"]
+    w = weight_of(cols)
     angle = 2 * np.pi * cols["hour"] / 24       # sin/cos: 23:00 and 01:00 end up close
     return np.column_stack([cols["distance_km"], np.where(np.isnan(w), weight_median, w),
                             np.isnan(w), np.sin(angle), np.cos(angle)]).astype(float)
@@ -136,7 +142,7 @@ def encode(cols, stats, scale=True):
         num = (num - stats["mean"]) / stats["std"]
     zone = zone_of(cols)
     return np.hstack([num, one_hot(zone, stats["zones"]),
-                      one_hot(cols["payment"], stats["payments"]),
+                      one_hot(zone_of(cols, "payment"), stats["payments"]),
                       one_hot(cols["weekday"], range(7))])
 
 
@@ -145,7 +151,7 @@ def raw_features(cols):
     def codes(values, names):   # unknown or missing -> NaN, which boosting treats as missing
         index = {n: i for i, n in enumerate(names)}
         return np.array([index.get(v, np.nan) for v in values], dtype=float)
-    return np.column_stack([cols["distance_km"], cols["weight_kg"], cols["hour"], cols["weekday"],
+    return np.column_stack([cols["distance_km"], weight_of(cols), cols["hour"], cols["weekday"],
                             codes(cols["zone"], ZONES), codes(cols["payment"], PAYMENTS)])
 
 
@@ -280,6 +286,11 @@ if __name__ == "__main__":
     odd["zone"] = np.array([np.nan, "", "moon", "centre"], dtype=object)
     odd["payment"] = np.array(["card", "crypto", "cash", "wallet"], dtype=object)
     assert list(zone_of(odd)) == ["unknown", "unknown", "moon", "centre"]
+    # missing payment and text-typed weight, as a CSV gives them, encode without crashing or NaN
+    csv_like = take(cols, np.arange(200))
+    csv_like["payment"] = csv_like["payment"].copy(); csv_like["payment"][0] = None
+    csv_like["weight_kg"] = csv_like["weight_kg"].astype(object); csv_like["weight_kg"][1] = ""
+    assert not np.isnan(encode(csv_like, fit_stats(csv_like))).any()
     assert np.isnan(raw_features(odd)[:3, 4]).all() and np.isnan(raw_features(odd)[1, 5])
     full_weight = take(cols, np.flatnonzero(~np.isnan(cols["weight_kg"]))[:500])
     assert not np.isnan(encode(full_weight, fit_stats(full_weight))).any()
