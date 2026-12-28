@@ -152,3 +152,96 @@ export function inlineRuns(text) {
       : part.startsWith("`") && part.endsWith("`") && part.length > 2 ? ["code", part.slice(1, -1)]
       : ["text", part]);
 }
+
+// Photo to the 64 pixels /classify takes, the way the training scans were made (UCI optdigits):
+// a 32x32 black-and-white bitmap, then the count of ink pixels in each 4x4 block, 0..16.
+// gray: brightness per pixel, 0 = black .. 1 = white, row by row, w x h.
+//   1. background = median of the border pixels; ink = distance from it (dark on light and light on dark both work)
+//   2. ink pixel = more than half of the strongest ink
+//   3. square crop around the ink, centred, like the centred training digits
+//   4. 32x32: a cell is on when over half of the photo pixels it covers are ink
+//   5. thin pen strokes vanish at 32x32, so thicken them, half a cell at a time, until MIN_ON cells are on
+//   6. 8x8: on-cells per 4x4 block
+// ponytail: one global background level; a shadow across the photo reads as ink. Adaptive (local) threshold if that bites
+// calibration knob. sklearn's training digits have ~310 of 1,024 cells on, in every class. Measured on the
+// 360 unseen test digits as blurred, rotated, noisy photos: 0 (never thicken) 92%, 250 92%, 300 94%;
+// on 160 font digits 62%, 62%, 65%. Above 300 adds nothing. (The model itself: 98.3% on the clean scans.)
+// 250, not 300: at 300 a real training-style digit (the sample 3 has 267 cells on) gets thickened and altered.
+// A digit that already looks like the training data must come through unchanged; pen strokes still get thickened.
+export const MIN_ON = 250;
+
+export function photoToPixels(gray, w, h, minOn = MIN_ON) {
+  const border = [];
+  for (let x = 0; x < w; x++) border.push(gray[x], gray[(h - 1) * w + x]);
+  for (let y = 1; y < h - 1; y++) border.push(gray[y * w], gray[y * w + w - 1]);
+  border.sort((a, b) => a - b);
+  const bg = border[border.length >> 1];
+
+  let strongest = 0;
+  for (let i = 0; i < w * h; i++) strongest = Math.max(strongest, Math.abs(gray[i] - bg));
+  if (strongest < 0.15) throw new Error("No digit found: the photo is nearly one shade. Use dark ink on light paper, or the reverse.");
+  let mask = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) mask[i] = Math.abs(gray[i] - bg) > strongest / 2 ? 1 : 0;
+
+  let bits = toBits(mask, w, h);
+  const step = Math.max(1, Math.round(bits.side / 64));  // half a 32x32 cell, in photo pixels
+  for (let grown = 0; bits.on < minOn && grown < bits.side / 4; grown += step) {
+    mask = dilate(mask, w, h, step);
+    bits = toBits(mask, w, h);
+  }
+
+  const pixels = new Array(64).fill(0);
+  for (let i = 0; i < 32 * 32; i++) pixels[((i >> 7) << 3) + ((i & 31) >> 2)] += bits.cells[i];
+  return pixels;
+}
+
+// square crop around the mask's ink, resampled to 32x32 on/off cells
+function toBits(mask, w, h) {
+  let top = h, bottom = -1, left = w, right = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x]) continue;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+      if (x < left) left = x;
+      if (x > right) right = x;
+    }
+  }
+  const side = Math.max(bottom - top + 1, right - left + 1);
+  const y0 = (top + bottom + 1) / 2 - side / 2, x0 = (left + right + 1) / 2 - side / 2;
+  const cell = side / 32;
+  const cells = new Uint8Array(32 * 32);
+  let on = 0;
+  for (let ty = 0; ty < 32; ty++) {
+    for (let tx = 0; tx < 32; tx++) {
+      // the photo pixels whose centres fall in this cell (at least one); outside the photo is background
+      const ya = Math.ceil(y0 + ty * cell - 0.5), yb = Math.max(ya + 1, Math.ceil(y0 + (ty + 1) * cell - 0.5));
+      const xa = Math.ceil(x0 + tx * cell - 0.5), xb = Math.max(xa + 1, Math.ceil(x0 + (tx + 1) * cell - 0.5));
+      let count = 0;
+      for (let y = ya; y < yb; y++) {
+        if (y < 0 || y >= h) continue;
+        for (let x = Math.max(0, xa); x < Math.min(w, xb); x++) count += mask[y * w + x];
+      }
+      if (count * 2 > (yb - ya) * (xb - xa)) { cells[ty * 32 + tx] = 1; on++; }
+    }
+  }
+  return { cells, on, side };
+}
+
+// grow the ink by r pixels in every direction: a max filter across rows, then down columns
+function dilate(mask, w, h, r) {
+  const across = new Uint8Array(w * h), out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x]) continue;
+      for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) across[y * w + k] = 1;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!across[y * w + x]) continue;
+      for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) out[k * w + x] = 1;
+    }
+  }
+  return out;
+}

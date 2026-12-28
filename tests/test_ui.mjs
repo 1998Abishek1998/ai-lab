@@ -2,7 +2,7 @@
 // Run: node tests/test_ui.mjs   (prints ok)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
+import { MIN_ON, photoToPixels, MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
 
 const throws = (fn, part) => assert.throws(fn, (e) => e.message.includes(part), part);
 const row = (x) => Array(64).fill(x).join(",");
@@ -88,6 +88,33 @@ assert.deepEqual(ticks(-1.3, 1.3, 4), [-1, 0, 1]);          // raw step 0.65 rou
 // glossary markdown runs
 assert.deepEqual(inlineRuns("**Vector**: a list, `[5, 2]`."), [["strong", "Vector"], ["text", ": a list, "], ["code", "[5, 2]"], ["text", "."]]);
 assert.deepEqual(inlineRuns("a ** b"), [["text", "a ** b"]]);
+
+// photo to 8x8: a "photo" of the sample 3 from theories/api.md comes back exactly
+const SAMPLE = [0,0,7,15,13,1,0,0, 0,8,13,6,15,4,0,0, 0,2,1,13,13,0,0,0, 0,0,2,15,11,1,0,0, 0,0,0,1,12,12,1,0, 0,0,0,0,1,10,8,0, 0,0,8,4,5,14,9,0, 0,0,7,13,13,9,0,0];
+function photoOf(pixels, { darkInk = true, scale = 5, W = 260, H = 240, ox = 50, oy = 40 } = {}) {
+  const bits = new Uint8Array(1024);  // a 32x32 bitmap whose 4x4 block counts are the pixels
+  pixels.forEach((v, b) => { for (let k = 0; k < v; k++) bits[((b >> 3) * 4 + (k >> 2)) * 32 + (b & 7) * 4 + (k & 3)] = 1; });
+  let seed = 1;
+  const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 0.1;
+  const g = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const by = Math.floor((y - oy) / scale), bx = Math.floor((x - ox) / scale);
+    const ink = Boolean(by >= 0 && by < 32 && bx >= 0 && bx < 32 && bits[by * 32 + bx]);
+    g[y * W + x] = Math.min(1, Math.max(0, (ink === darkInk ? 0.1 : 0.85) + noise()));
+  }
+  return [g, W, H];
+}
+assert.deepEqual(photoToPixels(...photoOf(SAMPLE)), SAMPLE);                                    // dark ink on light paper
+assert.deepEqual(photoToPixels(...photoOf(SAMPLE, { darkInk: false })), SAMPLE);                // chalk on a blackboard
+assert.deepEqual(photoToPixels(...photoOf(SAMPLE, { scale: 7, W: 400, H: 300, ox: 13, oy: 61 })), SAMPLE);  // elsewhere, bigger
+throws(() => photoToPixels(new Float32Array(100 * 100).fill(0.8), 100, 100), "No digit found");
+// a thin pen line is thickened toward the training digits' ink (~310 of 1,024 cells), and stays centred
+const thin = new Float32Array(200 * 200).fill(0.9);
+for (let y = 30; y < 170; y++) thin[y * 200 + 99] = thin[y * 200 + 100] = 0.1;   // a 2 px "1"
+const one = photoToPixels(thin, 200, 200);
+assert.ok(one.reduce((a, b) => a + b) >= MIN_ON * 0.9, `thin stroke thickened: ${one.reduce((a, b) => a + b)} cells`);
+assert.ok([0, 1, 6, 7].every((c) => one.filter((_, i) => (i & 7) === c).every((x) => x === 0)), "ink only in the middle columns");
+assert.ok(photoToPixels(...photoOf(SAMPLE, { scale: 0.75, W: 40, H: 40, ox: 8, oy: 8 })).reduce((a, b) => a + b) > 100, "a tiny photo still works");
 
 // CSP (default-src 'self') blocks style="" attributes: none in the page, none built in JS
 assert.ok(!/style="/.test(readFileSync("ui/index.html", "utf8")), "inline style attribute in index.html");

@@ -1,7 +1,7 @@
 // One function per page. Each gets the <main> with its template already cloned in.
 // Model output always goes in as text (el(), textContent), never as HTML.
 import { api, checkServer, clearError, el, forgetKey, getKey, live, plot, setKey, showError, table, wireBatch } from "./app.js";
-import { MAX_VALUES, decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, windowCap } from "./logic.js";
+import { MAX_VALUES, decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, photoToPixels, windowCap } from "./logic.js";
 
 const $ = (root, sel) => root.querySelector(sel);
 const pct = (p) => `${(p * 100).toFixed(1)}%`;
@@ -161,8 +161,38 @@ export function digits(root) {
     }
   });
 
-  $(root, "#clear").addEventListener("click", () => { v.fill(0); draw(); go(); });
-  $(root, "#sample").addEventListener("click", () => { SAMPLE.forEach((x, i) => (v[i] = x)); draw(); go(); });
+  const note = $(root, "#photo-note");
+  const load = (pixels, text) => { pixels.forEach((x, i) => (v[i] = x)); note.textContent = text; draw(); go(); };
+  $(root, "#clear").addEventListener("click", () => load(new Array(64).fill(0), ""));
+  $(root, "#sample").addEventListener("click", () => load(SAMPLE, ""));
+
+  // photo: decode with createImageBitmap (a blob: image URL would break the CSP), shrink to 256 px on a
+  // canvas over white (so transparent PNGs read as paper), grayscale, then photoToPixels does the rest
+  $(root, "#photo").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    e.target.value = "";   // the same photo can be chosen again
+    clearError(box);
+    let bmp;
+    try { bmp = await createImageBitmap(f); } catch {
+      return showError(box, { message: `Can't read ${f.name} as an image. Use a JPG, PNG or WebP.` });
+    }
+    const scale = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+    const ctx = el("canvas", { width: w, height: h }).getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    bmp.close();
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    const gray = new Float32Array(w * h);
+    for (let i = 0; i < gray.length; i++) gray[i] = (0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]) / 255;
+    try {
+      load(photoToPixels(gray, w, h), `Converted from ${f.name}. Check the pad looks like your digit; fix cells by hand if it doesn't.`);
+    } catch (err) {
+      showError(box, err);
+    }
+  });
 
   draw();
   render(null);

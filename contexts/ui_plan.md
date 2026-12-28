@@ -9,7 +9,7 @@ Served by the API itself at `/ui`. No build step, no framework, no npm.
 |---|---|---|
 | Steps | 10 of 11 | Step 10: check in a real browser |
 | Done-when checks | 3 of 4 | 360 px, keyboard-only and reduced-motion check in a browser |
-| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 5 open items done (JS check, chart resize, spike-safe line, big anomaly input, quoted CSV) | 7 open: 1 owed check, 1 known limit, 5 features |
+| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 6 open items done (JS check, chart resize, spike-safe line, big anomaly input, quoted CSV, photo digits) | 6 open: 1 owed check, 1 known limit, 4 features |
 
 Run it: start the API, open http://127.0.0.1:8000/ui/, paste the key on Connect.
 
@@ -33,7 +33,7 @@ Done when:
 | Page | Endpoints | Inputs | What it shows |
 |---|---|---|---|
 | Connect | `/health`, `/version` | API key (password field) | Server online, git SHA, a hash per model file |
-| Digits | `/classify`, `/classify/batch` | 8×8 pad you draw on, sample digit, clear | Bars for 0..9, the winning digit, an "unsure" flag below 0.9. Batch: a file of images, a results table, CSV download |
+| Digits | `/classify`, `/classify/batch` | 8×8 pad you draw on, a photo, sample digit, clear | Bars for 0..9, the winning digit, an "unsure" flag below 0.9. Batch: a file of images, a results table, CSV download |
 | Delivery | `/delivery`, `/delivery/batch` | Sliders: km 0.5..15, traffic 0..1, hour 0..23:45 in 15 min steps | Minutes, live. A minutes-by-hour curve for the current km and traffic (one batch call of 96 rows), which shows the known rush-hour gap. Batch: CSV in, CSV out |
 | Anomaly | `/anomaly` | Paste numbers, upload a CSV column, or make sample data. Sliders: `window`, `k` | Line chart with flagged points in red, count, table of index and value |
 | Search | `/search` | Question, `k` 1..20 | Ranked hits: term, section, score bar, the full entry. A note when the best score is under 0.3 (nothing in the glossary matches) |
@@ -225,7 +225,8 @@ Known limits, fix when they bite:
 
 Features, build when asked:
 
-8. [ ] Photo to 8×8 for Digits: grayscale, invert, crop, shrink, scale to 0..16 in a `<canvas>`, the conversion `theories/api.md` describes.
+8. [x] Photo to 8×8 for Digits: "Use a photo" on the Digits page. The browser decodes it (`createImageBitmap`, since a `blob:` image URL would break the CSP), shrinks it to 256 px on a canvas and turns it grayscale. `photoToPixels()` in `logic.js` then rebuilds the image the way the training scans were made (UCI optdigits): background from the border (so dark-on-light and light-on-dark both work), ink mask, square crop around the ink, 32×32 on/off cells, thin pen strokes thickened until 250 of 1,024 cells are on (training digits average ~310), then ink cells per 4×4 block, 0..16. The result goes on the pad, so it can be checked and fixed by hand.
+   Measured with the running model: the 360 unseen test digits, turned into blurred, rotated, noisy photos, 92% right (98.3% on the clean scans). Digits typed in 8 system fonts: 62%, because printed digits aren't the handwriting the model learned. `unsure` caught most of the misses. Ceiling: one global background level, so a shadow across the photo reads as ink (`ponytail:` note: adaptive threshold if that bites).
 9. [ ] Shareable links: put the question, user id or slider values in the hash (`#/search?q=...`), so a result can be sent to someone.
 10. [ ] Saved history: keep recent runs in `localStorage`, to compare runs.
 11. [ ] Dark mode: one `prefers-color-scheme` block that swaps the six colour tokens.
