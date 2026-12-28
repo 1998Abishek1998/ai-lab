@@ -1,0 +1,63 @@
+// Checks the UI's pure logic (ui/logic.js) and the CSP rule. No browser needed.
+// Run: node tests/test_ui.mjs   (prints ok)
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
+
+const throws = (fn, part) => assert.throws(fn, (e) => e.message.includes(part), part);
+const row = (x) => Array(64).fill(x).join(",");
+
+// blanks are not zeros: Number("") is 0, num("") must not be
+assert.ok(Number.isNaN(num("")) && Number.isNaN(num("  ")) && Number.isNaN(num(undefined)));
+assert.equal(num(" 3.5 "), 3.5);
+
+// digits batch: CSV, CSV with header, JSON object, JSON list
+assert.equal(parseImages(`${row(0)}\n${row(16)}`).length, 2);
+assert.equal(parseImages(`${Array.from({ length: 64 }, (_, i) => `p${i}`).join(",")}\n${row(1)}`).length, 1);  // header skipped
+assert.deepEqual(parseImages(JSON.stringify({ images: [Array(64).fill(2)] })), [Array(64).fill(2)]);
+assert.equal(parseImages(JSON.stringify([Array(64).fill(2)])).length, 1);
+throws(() => parseImages(`${row(0)}\n${row(0).replace(/^0/, "")}`), "Image 2");  // blank cell in row 2: an error, not a 0
+throws(() => parseImages(`${row(0).replace(/^0/, "")}\n${row(0)}`), "Image 1");  // blank in the first row: not taken for a header
+throws(() => parseImages(row(17)), "0 to 16");
+throws(() => parseImages(Array(63).fill(0).join(",")), "exactly 64");
+throws(() => parseImages(`{"images": [`), "isn't valid JSON");
+throws(() => parseImages(JSON.stringify({ images: [Array(64).fill(true)] })), "Image 1");  // true is not a number
+throws(() => parseImages(Array(1001).fill(row(0)).join("\n")), "Up to 1,000");
+throws(() => parseImages("  "), "No images");
+
+// delivery batch: any column order, extra columns ignored, blanks refused
+assert.deepEqual(parseTrips("hour,id,distance_km,traffic\n3,a,5,0\n17.5,b,10,1"),
+  [{ distance_km: 5, traffic: 0, hour: 3 }, { distance_km: 10, traffic: 1, hour: 17.5 }]);
+throws(() => parseTrips("distance_km,traffic,hour\n5,,3"), "Line 2: traffic is blank");
+throws(() => parseTrips("distance_km,traffic\n5,0"), "must name the columns");
+throws(() => parseTrips("distance_km,traffic,hour"), "No trips");
+throws(() => parseTrips("distance_km,traffic,hour\n" + Array(1001).fill("5,0,3").join("\n")), "Up to 1,000");
+
+// anomaly values and CSV columns
+assert.deepEqual(parseValues("1, 2;3\n4  5"), [1, 2, 3, 4, 5]);
+throws(() => parseValues("1, x, 3"), "Value 2");
+assert.deepEqual(parseColumn("ts,latency\n1,10\n2,\n3,30", 2), [10, 30]);  // header and blank skipped, never 0
+assert.deepEqual(parseColumn("5\n6", 0), [5, 6]);                         // column below 1 means the first
+
+// window cap: always smaller than the number of values, at most 500, at least the slider's 2
+assert.equal(windowCap(400), 399);
+assert.equal(windowCap(10_000), 500);
+assert.equal(windowCap(3), 2);
+
+// ticks: round steps inside the range
+assert.deepEqual(ticks(0, 120, 4), [0, 50, 100]);
+assert.deepEqual(ticks(0, 24, 6), [0, 5, 10, 15, 20]);
+assert.deepEqual(ticks(-1.3, 1.3, 4), [-1, 0, 1]);          // raw step 0.65 rounds up to 1
+
+// glossary markdown runs
+assert.deepEqual(inlineRuns("**Vector**: a list, `[5, 2]`."), [["strong", "Vector"], ["text", ": a list, "], ["code", "[5, 2]"], ["text", "."]]);
+assert.deepEqual(inlineRuns("a ** b"), [["text", "a ** b"]]);
+
+// CSP (default-src 'self') blocks style="" attributes: none in the page, none built in JS
+assert.ok(!/style="/.test(readFileSync("ui/index.html", "utf8")), "inline style attribute in index.html");
+for (const f of ["ui/app.js", "ui/pages.js"]) {
+  assert.ok(!/style: [`"']/.test(readFileSync(f, "utf8")), `style string in ${f}: pass an object, set through CSSOM`);
+  assert.ok(!/innerHTML/.test(readFileSync(f, "utf8")), `innerHTML in ${f}: model output must go in as text`);
+}
+
+console.log("ok");

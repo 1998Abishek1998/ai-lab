@@ -29,6 +29,7 @@ pip install -r requirements.txt  # first time only; pinned. requirements-server.
 | `docker-compose.yml`, `deploy/nginx.conf` | Production layout: nginx (TLS, rate limits, body cap) in front of the API and a separate `/search` service | `docker compose up --build -d` |
 | `.github/workflows/ci.yml` | Every push: maths checks, API tests, image build and health check | runs on GitHub |
 | `tests/test_api.py` | Calls every endpoint with good, bad and unauthorised inputs | `python3 -m tests.test_api` |
+| `tests/test_ui.mjs` | The UI's file parsing, chart ticks and CSP rules, no browser | `node tests/test_ui.mjs` |
 
 ## API
 

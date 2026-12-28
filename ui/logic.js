@@ -1,0 +1,93 @@
+// Pure logic, no DOM: parsing files and pasted values, chart ticks, the anomaly window cap.
+// Kept apart so tests/test_ui.mjs can run it under node.
+
+// A cell is a number only if it looks like one. Number("") and Number(" ") are 0, which would
+// turn a blank cell into a real-looking 0, so blanks are NaN here.
+export function num(cell) {
+  const t = String(cell ?? "").trim();
+  return t === "" ? NaN : Number(t);
+}
+
+// numbers-only CSV: no quoted fields, which is all the batch endpoints take
+export function parseCsv(text) {
+  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(",").map((c) => c.trim()));
+}
+
+export const MAX_BATCH = 1000;  // same as api/core/config.py
+
+// /classify/batch file: CSV of 64 numbers per row (a header row is skipped), or JSON {"images": [...]} or [[...]]
+export function parseImages(text) {
+  const t = text.trim();
+  let images;
+  if (t.startsWith("{") || t.startsWith("[")) {
+    let j;
+    try { j = JSON.parse(t); } catch { throw new Error("The file starts like JSON but isn't valid JSON."); }
+    images = Array.isArray(j) ? j : j?.images;
+  } else {
+    const rows = parseCsv(t);
+    // a header has no blank cells and some text; a data row with a blank is an error, not a header
+    const header = rows[0]?.every((c) => c !== "") && rows[0].some((c) => !Number.isFinite(num(c)));
+    images = rows.slice(header ? 1 : 0).map((r) => r.map(num));
+  }
+  if (!Array.isArray(images) || !images.length) throw new Error("No images found in the file.");
+  if (images.length > MAX_BATCH) throw new Error(`The file has ${images.length.toLocaleString()} images. Up to 1,000 per run: split it.`);
+  images.forEach((img, n) => {
+    if (!Array.isArray(img) || img.length !== 64 || !img.every((x) => typeof x === "number" && x >= 0 && x <= 16)) {
+      throw new Error(`Image ${n + 1} needs exactly 64 numbers from 0 to 16, with no blanks.`);
+    }
+  });
+  return images;
+}
+
+// /delivery/batch file: CSV with a header naming distance_km, traffic, hour (any order, extra columns ignored)
+export function parseTrips(text) {
+  const [head, ...rows] = parseCsv(text);
+  const names = ["distance_km", "traffic", "hour"];
+  const cols = names.map((c) => head?.indexOf(c) ?? -1);
+  if (cols.some((c) => c < 0)) throw new Error("The first row must name the columns: distance_km,traffic,hour.");
+  if (!rows.length) throw new Error("No trips found under the header row.");
+  if (rows.length > MAX_BATCH) throw new Error(`The file has ${rows.length.toLocaleString()} trips. Up to 1,000 per run: split it.`);
+  return rows.map((r, n) => {
+    const [distance_km, traffic, hour] = cols.map((c) => num(r[c]));
+    const bad = names.find((_, i) => !Number.isFinite([distance_km, traffic, hour][i]));
+    if (bad) throw new Error(`Line ${n + 2}: ${bad} is blank or not a number.`);
+    return { distance_km, traffic, hour };
+  });
+}
+
+// pasted anomaly values: commas, spaces, semicolons or new lines between them
+export function parseValues(text) {
+  const xs = text.split(/[\s,;]+/).filter(Boolean).map(num);
+  const bad = xs.findIndex((x) => !Number.isFinite(x));
+  if (bad >= 0) throw new Error(`Value ${bad + 1} isn't a number.`);
+  return xs;
+}
+
+// one column of a CSV (1-based), for anomalies. Rows where it's blank or text (a header) are skipped
+export function parseColumn(text, column) {
+  const col = Math.max(1, Math.floor(column) || 1) - 1;
+  return parseCsv(text).map((r) => num(r[col])).filter(Number.isFinite);
+}
+
+// the anomaly window must be smaller than the number of values (the server says so), and at most 500
+export function windowCap(n) {
+  return Math.max(2, Math.min(500, n - 1));
+}
+
+// round tick values between lo and hi: steps of 1, 2 or 5 times a power of ten
+export function ticks(lo, hi, count = 5) {
+  const raw = (hi - lo) / count || 1;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+  const out = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) out.push(+t.toFixed(10));
+  return out;
+}
+
+// split glossary text into plain, **bold** and `code` runs; the page turns them into nodes
+export function inlineRuns(text) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map((part) =>
+    part.startsWith("**") && part.endsWith("**") && part.length > 4 ? ["strong", part.slice(2, -2)]
+      : part.startsWith("`") && part.endsWith("`") && part.length > 2 ? ["code", part.slice(1, -1)]
+      : ["text", part]);
+}

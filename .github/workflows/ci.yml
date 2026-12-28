@@ -27,6 +27,8 @@ jobs:
         run: for f in utils/*.py; do python -m "utils.$(basename "$f" .py)"; done
       - name: API tests (uses the committed weights; nothing is retrained)
         run: python -m tests.test_api
+      - name: UI logic checks (file parsing, chart ticks, CSP rules; node is on the runner)
+        run: node tests/test_ui.mjs
 
   docker:
     runs-on: ubuntu-latest

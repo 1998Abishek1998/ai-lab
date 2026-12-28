@@ -3,6 +3,16 @@
 A browser UI for the API in `api/`. Every feature the server has, usable without curl or `/docs`.
 Served by the API itself at `/ui`. No build step, no framework, no npm.
 
+## Status (2026-12-28)
+
+| Part | Done | Left |
+|---|---|---|
+| Steps | 10 of 11 | Step 10: check in a real browser |
+| Done-when checks | 3 of 4 | 360 px, keyboard-only and reduced-motion check in a browser |
+| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 1 open item done (JS check) | 11 open: 1 owed check, 5 known limits, 5 features |
+
+Run it: start the API, open http://127.0.0.1:8000/ui/, paste the key on Connect.
+
 ## Brief
 
 | | |
@@ -24,7 +34,7 @@ Done when:
 |---|---|---|---|
 | Connect | `/health`, `/version` | API key (password field) | Server online, git SHA, a hash per model file |
 | Digits | `/classify`, `/classify/batch` | 8×8 pad you draw on, sample digit, clear | Bars for 0..9, the winning digit, an "unsure" flag below 0.9. Batch: a file of images, a results table, CSV download |
-| Delivery | `/delivery`, `/delivery/batch` | Sliders: km 0.5..15, traffic 0..1, hour 0..24 | Minutes, live. A minutes-by-hour curve for the current km and traffic (one batch call of 96 rows), which shows the known rush-hour gap. Batch: CSV in, CSV out |
+| Delivery | `/delivery`, `/delivery/batch` | Sliders: km 0.5..15, traffic 0..1, hour 0..23:45 in 15 min steps | Minutes, live. A minutes-by-hour curve for the current km and traffic (one batch call of 96 rows), which shows the known rush-hour gap. Batch: CSV in, CSV out |
 | Anomaly | `/anomaly` | Paste numbers, upload a CSV column, or make sample data. Sliders: `window`, `k` | Line chart with flagged points in red, count, table of index and value |
 | Search | `/search` | Question, `k` 1..20 | Ranked hits: term, section, score bar, the full entry. A note when the best score is under 0.3 (nothing in the glossary matches) |
 | Recommend | `/recommend`, `/recommend/similar` | User id 0..1999, or "new user" | Ranked items with predicted rating. Click an item: items like it. Keeps a trail, so you can walk from item to item and back |
@@ -49,18 +59,20 @@ ui/
   app.css        design tokens, layout, components
   app.js         router, api() helper, key handling, error panel
   pages.js       one function per page: render + wire inputs
+  logic.js       pure logic, no DOM: file and value parsing, chart ticks, window cap (tested by tests/test_ui.mjs)
+  package.json   {"type": "module"}, only so node can import logic.js in the test
   fonts/         self-hosted woff2 (no request to a font CDN, works offline, nothing leaked)
 ```
 
 ### Data flow
 
 ```
-input event -> debounce 150 ms -> abort previous request -> api(path, body) -> render result
+input event -> debounce -> abort previous request -> api(path, body) -> render result
                                                          -> or render error panel
 ```
 
 - `api()` is the only place that calls `fetch`. It adds `X-API-Key` and a fresh `X-Request-ID`, and turns every non-2xx into one error shape: `{status, message, fields, requestId}`.
-- Live inputs (sliders, the draw pad) debounce and use `AbortController`, so a slow answer never paints over a newer one, and dragging stays under nginx's 20 requests/s.
+- Debounce per page: 80 ms on the draw pad, 150 ms on the delivery sliders, 250 ms for anomalies (the textarea is typed into). Live inputs use `AbortController`, so a slow answer never paints over a newer one, and dragging stays under nginx's 20 requests/s.
 - No state library. Each page holds its state in its own closure. The only shared state is the key.
 
 ### Security
@@ -78,11 +90,11 @@ input event -> debounce 150 ms -> abort previous request -> api(path, body) -> r
 
 | Status | Message the user sees |
 |---|---|
-| network | Can't reach the server. Is `uvicorn` running? |
+| network | Can't reach the server. Check that it's running and that this page came from it |
 | 401 | The key was refused. Paste it again on Connect |
 | 404 | `/recommend`: that id doesn't exist (the server's own message). Other paths: this server doesn't serve this endpoint (`ROUTES`) |
 | 413 | File too big for one request (32 MB). Split it |
-| 422 | Which field and why, from `detail[].loc` and `msg`, next to that field |
+| 422 | Which field and why, from `detail[].loc` and `msg`, listed in the error panel. The field itself gets a red border (`aria-invalid`) |
 | 429 / 503 | Server busy. Retrying in a moment (one retry after 1 s, then show it) |
 
 Every error shows its request id, with a copy button: it's what `grep` finds in the access log.
@@ -181,4 +193,40 @@ Live answers. No Submit button on the live pages: drag a slider or draw a stroke
 10. [ ] Polish: 360 px, keyboard pass, reduced motion, screenshot review in a browser. Built in CSS and JS (mobile layout, roving focus, `prefers-reduced-motion`); the visual review in a real browser is still to do.
 11. [x] Docs: README row, `theories/api.md` section, tests pass.
 
-Skipped: login (the key is enough), saved history (add when runs need comparing), dark mode (add when asked; the tokens make it one block of CSS).
+## Enhancements
+
+### Built beyond the plan (6)
+
+Reviewed on 2026-12-28. Two had bugs, now fixed: blank CSV cells were read as `0` (`Number("")` is 0), and the seed was only shown as a faint placeholder. All six are covered by `tests/test_ui.mjs` or `tests/test_api.py`.
+
+| What | Why |
+|---|---|
+| Bar widths set through CSSOM, not `style=""` | The CSP blocks inline style attributes; caught before release. Test: no `style="` in the page, no style strings or `innerHTML` in the JS |
+| Text generator always sends a seed (random when left blank) and shows it | "Same seed again" can repeat any run, not only seeded ones. Fixed: the seed is now a line under the text, not a faint placeholder |
+| Batch files checked in the browser first (64 values from 0 to 16, header names, at most 1,000 rows) | Errors point at the image or line number, before anything is posted. Fixed: a blank cell is an error, not a silent `0`; a broken JSON file says so in plain words; a first row with a blank is data, not a header. Same blank-cell fix for the anomaly CSV column. 17 checks |
+| Anomaly window slider capped at the number of values minus 1 | The server refuses a window that size anyway; the slider can't reach it. `windowCap()`, 3 checks |
+| Pages run once on open: delivery at 5 km, anomalies on sample data, picks for user 0 | The first screen shows a working answer, not an empty form |
+| Test: `/uix` and `/ui/../version` still `401` | Proves the open `/ui` path can't be used to skip the key |
+
+### Open (12)
+
+Owed checks, do first:
+
+1. [ ] **Browser review** (step 10): open each page at 360 px and at desktop width, go through it by keyboard only, turn on reduced motion, take screenshots and fix what looks off.
+2. [x] **One runnable check for the JS logic**: `tests/test_ui.mjs`, about 35 asserts on `ui/logic.js` (parsers, ticks, window cap, markdown runs) plus the CSP rules. Runs in CI after the API tests.
+
+Known limits, fix when they bite:
+
+3. [ ] Charts don't redraw when the window is resized, only on the next input. Add a `ResizeObserver` if it bothers anyone.
+4. [ ] Anomaly line is stride-sampled past 2,000 points (`ponytail:` note in `pages.js`), so a spike between samples can hide in the line. Flagged points are always drawn. Fix: min and max per bucket.
+5. [ ] A million values in the anomaly textarea is slow to paste and parse. Fix: keep an uploaded file's values in memory and show only a summary in the box.
+6. [ ] CSV parser has no quoted fields. Fine for numbers. Fix if a file with text columns needs to work.
+7. [ ] 422 messages are listed in the panel, not under each field. Fine for these short forms. Move them under the field if forms grow.
+
+Features, build when asked:
+
+8. [ ] Photo to 8×8 for Digits: grayscale, invert, crop, shrink, scale to 0..16 in a `<canvas>`, the conversion `theories/api.md` describes.
+9. [ ] Shareable links: put the question, user id or slider values in the hash (`#/search?q=...`), so a result can be sent to someone.
+10. [ ] Saved history: keep recent runs in `localStorage`, to compare runs.
+11. [ ] Dark mode: one `prefers-color-scheme` block that swaps the six colour tokens.
+12. [ ] Login and accounts: not needed while the API key is the login.
