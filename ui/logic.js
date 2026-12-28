@@ -159,6 +159,7 @@ export function inlineRuns(text) {
 //   1. background = median of the border pixels; ink = distance from it (dark on light and light on dark both work)
 //   2. ink pixel = more than half of the strongest ink
 //   3. square crop around the ink, centred, like the centred training digits
+//      (a drawing wider than 0.8 x its height is squeezed sideways first: training digits are tall)
 //   4. 32x32: a cell is on when over half of the photo pixels it covers are ink
 //   5. thin pen strokes vanish at 32x32, so thicken them, half a cell at a time, until MIN_ON cells are on
 //   6. 8x8: on-cells per 4x4 block
@@ -170,7 +171,14 @@ export function inlineRuns(text) {
 // A digit that already looks like the training data must come through unchanged; pen strokes still get thickened.
 export const MIN_ON = 250;
 
-export function photoToPixels(gray, w, h, minOn = MIN_ON) {
+// calibration knob. Training digits fill all 8 rows and 5-6 of 8 columns. Measured on the 360 unseen test
+// digits drawn flat and wide: no squeeze 41%, 1.0 72%, 0.8 88%, 0.7 90% (but 0.7 costs centred digits a little).
+// Photos unchanged at 92%; font digits 62% -> 66%.
+// Not lower: 0.6 would make round and flat 0s read as 0 (they read as 3), but it also squeezes real digits
+// (the sample 3 and the average training 0 are ~0.72-0.75 wide), and digits that already look right must not change.
+export const MAX_ASPECT = 0.8;
+
+export function photoToPixels(gray, w, h, minOn = MIN_ON, maxAspect = MAX_ASPECT) {
   const border = [];
   for (let x = 0; x < w; x++) border.push(gray[x], gray[(h - 1) * w + x]);
   for (let y = 1; y < h - 1; y++) border.push(gray[y * w], gray[y * w + w - 1]);
@@ -183,6 +191,7 @@ export function photoToPixels(gray, w, h, minOn = MIN_ON) {
   let mask = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) mask[i] = Math.abs(gray[i] - bg) > strongest / 2 ? 1 : 0;
 
+  ({ mask, w, h } = squeezeWide(mask, w, h, maxAspect));
   let bits = toBits(mask, w, h);
   const step = Math.max(1, Math.round(bits.side / 64));  // half a 32x32 cell, in photo pixels
   for (let grown = 0; bits.on < minOn && grown < bits.side / 4; grown += step) {
@@ -193,6 +202,28 @@ export function photoToPixels(gray, w, h, minOn = MIN_ON) {
   const pixels = new Array(64).fill(0);
   for (let i = 0; i < 32 * 32; i++) pixels[((i >> 7) << 3) + ((i & 31) >> 2)] += bits.cells[i];
   return pixels;
+}
+
+// Training digits are taller than wide (about 5-6 of 8 columns, all 8 rows). A drawing wider than
+// maxAspect x its height is squeezed sideways to that, so a flat oval reads like a written 0.
+function squeezeWide(mask, w, h, maxAspect) {
+  let top = h, bottom = -1, left = w, right = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!mask[y * w + x]) continue;
+    if (y < top) top = y;
+    if (y > bottom) bottom = y;
+    if (x < left) left = x;
+    if (x > right) right = x;
+  }
+  const bh = bottom - top + 1, bw = right - left + 1, nw = Math.round(bh * maxAspect);
+  if (!(bw > nw)) return { mask, w, h };
+  const out = new Uint8Array(nw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < nw; x++) {
+    // a squeezed pixel is ink if any photo pixel it covers is: thin strokes must not vanish
+    const xa = left + Math.floor((x * bw) / nw), xb = left + Math.floor(((x + 1) * bw) / nw);
+    for (let k = xa; k < Math.max(xa + 1, xb); k++) if (mask[(top + y) * w + k]) { out[y * nw + x] = 1; break; }
+  }
+  return { mask: out, w: nw, h: bh };
 }
 
 // square crop around the mask's ink, resampled to 32x32 on/off cells

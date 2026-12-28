@@ -9,7 +9,7 @@ Served by the API itself at `/ui`. No build step, no framework, no npm.
 |---|---|---|
 | Steps | 10 of 11 | Step 10: check in a real browser |
 | Done-when checks | 3 of 4 | 360 px, keyboard-only and reduced-motion check in a browser |
-| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 6 open items done (JS check, chart resize, spike-safe line, big anomaly input, quoted CSV, photo digits) | 6 open: 1 owed check, 1 known limit, 4 features |
+| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 6 open items done (JS check, chart resize, spike-safe line, big anomaly input, quoted CSV, photo digits); drawn-digit bug fixed | 7 open: 1 owed check, 1 known limit, 4 features, 1 model retrain |
 
 Run it: start the API, open http://127.0.0.1:8000/ui/, paste the key on Connect.
 
@@ -33,7 +33,7 @@ Done when:
 | Page | Endpoints | Inputs | What it shows |
 |---|---|---|---|
 | Connect | `/health`, `/version` | API key (password field) | Server online, git SHA, a hash per model file |
-| Digits | `/classify`, `/classify/batch` | 8×8 pad you draw on, a photo, sample digit, clear | Bars for 0..9, the winning digit, an "unsure" flag below 0.9. Batch: a file of images, a results table, CSV download |
+| Digits | `/classify`, `/classify/batch` | A 256 px canvas you draw on (converted like a photo), a photo, sample digit, clear. The 8×8 grid shows what the model gets and can be edited by keyboard | Bars for 0..9, the winning digit, an "unsure" flag below 0.9. Batch: a file of images, a results table, CSV download |
 | Delivery | `/delivery`, `/delivery/batch` | Sliders: km 0.5..15, traffic 0..1, hour 0..23:45 in 15 min steps | Minutes, live. A minutes-by-hour curve for the current km and traffic (one batch call of 96 rows), which shows the known rush-hour gap. Batch: CSV in, CSV out |
 | Anomaly | `/anomaly` | Paste numbers, upload a CSV column, or make sample data. Sliders: `window`, `k` | Line chart with flagged points in red, count, table of index and value |
 | Search | `/search` | Question, `k` 1..20 | Ranked hits: term, section, score bar, the full entry. A note when the best score is under 0.3 (nothing in the glossary matches) |
@@ -172,10 +172,31 @@ Live answers. No Submit button on the live pages: drag a slider or draw a stroke
 - Errors say what happened and what to do, no apology.
 - Empty states invite action: "Draw a digit to see what the model thinks it is."
 
+## Bug: drawn digits read wrong (fixed in the UI, model limit remains)
+
+Reported 2026-12-28: a 0 drawn as a flat oval across the top of the 8×8 pad came back as 7, 98.1% sure.
+
+Why:
+1. The pad sent the drawing as drawn. Training digits fill all 8 rows, sit centred and are 5 to 6 columns wide, because they were written large and then cropped, scaled and centred at 32×32 before being counted down to 8×8. A drawing in 4 rows at the top, edge to edge, is nothing the model has seen.
+2. Softmax always shares 100% across the ten digits, so on unfamiliar input it can be confidently wrong. `unsure` only fires below 0.9.
+
+Fixed: the pad is now a 256 px canvas, and each stroke goes through `photoToPixels()`, the same preparation as photos and the training scans: crop, squeeze anything wider than 0.8 × its height, scale to full height, centre, 32×32, count 4×4 blocks. The 8×8 grid below the canvas shows what the model gets and stays editable by keyboard.
+
+Measured with the running model on the 360 unseen test digits, drawn the ways people draw on a square pad:
+
+| What's sent to the model | Big, centred | Small, in a corner | Flat and wide | Overall |
+|---|---|---|---|---|
+| Before: the drawing counted straight to 8×8 | 74% | 6% | 12% | 31% |
+| After: prepared like training | 93% | 92% | 88% | 91% |
+
+Drawn with the UI's 18 px brush, at three sizes and any position: 84%. A tall 0 reads as 0 at any size, place or brush width (96 to 100%).
+
+Still wrong: a round or flat 0 reads as 3 (unsure about half the time). The model learned 0 as a tall oval from 1,437 digits. Squeezing harder (0.6) fixes these but alters digits that already look right, so it isn't done. The fix belongs in the model: retrain `apps/classify.py` on shifted, stretched, thickened copies of the training digits (augmentation). Open item below.
+
 ## Accessibility
 
 - Every control is a real `<button>`, `<input>` or `<label>`. Sliders are `<input type="range">` with the value in an `<output>`.
-- The draw pad is a grid of 64 buttons: Tab in, arrow keys move, Space toggles ink. Pointer drag paints, right-click or Alt erases.
+- Drawing is on a canvas (pointer, pen or touch; right-click or Alt erases). The keyboard way in is the 8×8 grid of 64 buttons under it: Tab in, arrow keys move, Space or Enter toggles a cell.
 - Results live in `aria-live="polite"` regions, so a screen reader hears "digit 3, 99.9%".
 - Visible focus ring in `--plot`, 2 px, offset 2 px. Colour is never the only signal: flagged points are also larger and listed in a table, "unsure" is also a word.
 
@@ -226,8 +247,9 @@ Known limits, fix when they bite:
 Features, build when asked:
 
 8. [x] Photo to 8×8 for Digits: "Use a photo" on the Digits page. The browser decodes it (`createImageBitmap`, since a `blob:` image URL would break the CSP), shrinks it to 256 px on a canvas and turns it grayscale. `photoToPixels()` in `logic.js` then rebuilds the image the way the training scans were made (UCI optdigits): background from the border (so dark-on-light and light-on-dark both work), ink mask, square crop around the ink, 32×32 on/off cells, thin pen strokes thickened until 250 of 1,024 cells are on (training digits average ~310), then ink cells per 4×4 block, 0..16. The result goes on the pad, so it can be checked and fixed by hand.
-   Measured with the running model: the 360 unseen test digits, turned into blurred, rotated, noisy photos, 92% right (98.3% on the clean scans). Digits typed in 8 system fonts: 62%, because printed digits aren't the handwriting the model learned. `unsure` caught most of the misses. Ceiling: one global background level, so a shadow across the photo reads as ink (`ponytail:` note: adaptive threshold if that bites).
+   Measured with the running model: the 360 unseen test digits, turned into blurred, rotated, noisy photos, 92% right (98.3% on the clean scans). Digits typed in 8 system fonts: 66% (62% before the wide-digit squeeze), because printed digits aren't the handwriting the model learned. `unsure` caught most of the misses. Ceiling: one global background level, so a shadow across the photo reads as ink (`ponytail:` note: adaptive threshold if that bites).
 9. [ ] Shareable links: put the question, user id or slider values in the hash (`#/search?q=...`), so a result can be sent to someone.
 10. [ ] Saved history: keep recent runs in `localStorage`, to compare runs.
 11. [ ] Dark mode: one `prefers-color-scheme` block that swaps the six colour tokens.
 12. [ ] Login and accounts: not needed while the API key is the login.
+13. [ ] Retrain the digit model with augmentation (random shift, scale, aspect, stroke width) so round and flat 0s and other unusual shapes read right. Changes the served weights, `/version` hash and the 98.3% figure in the docs. See the bug section above.

@@ -231,7 +231,7 @@ Drops are flagged as well as spikes: the rule uses `|z|`.
 
 The input must look like the training images: one digit, roughly centred, ink is the high value. A photo has to be converted first (grayscale, invert so ink is high, crop, shrink to 8×8, scale to 0..16). The server divides by 16 itself, same as training.
 
-The browser UI does this conversion ("Use a photo" on the Digits page, `photoToPixels()` in `ui/logic.js`), the way the training scans were made: a 32×32 black-and-white crop, then ink pixels per 4×4 block. On the 360 test digits turned into blurred, rotated photos it scores 92% (98.3% on the clean scans). On printed font digits about 62%: the model learned handwriting.
+The browser UI does this conversion ("Use a photo" on the Digits page, `photoToPixels()` in `ui/logic.js`), the way the training scans were made: a 32×32 black-and-white crop, then ink pixels per 4×4 block. On the 360 test digits turned into blurred, rotated photos it scores 92% (98.3% on the clean scans). On printed font digits about 66%: the model learned handwriting. Drawing on the Digits page goes through the same preparation: a digit drawn small, off-centre or flat scores 91% on the test digits, against 31% when the drawing was sent as drawn. Known miss: a round or flat 0 reads as 3, a model limit (see `contexts/ui_plan.md`).
 
 ### Response
 

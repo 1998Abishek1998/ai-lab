@@ -50,17 +50,19 @@
 <template id="page-digits">
   <h1>Digits</h1>
   <p class="path">POST /classify</p>
-  <p class="lede">Draw a digit. The model learned from 8×8 scans, so draw it big and centred.</p>
+  <p class="lede">Draw a digit in the box, any size. It's cropped, scaled and centred the way the training scans were, and the grid shows the 8×8 image the model gets.</p>
   <div class="bench">
     <div class="sheet">
-      <div class="pad" id="pad" role="grid" aria-label="8 by 8 drawing pad"></div>
+      <canvas class="draw" id="draw" width="256" height="256" aria-label="Drawing area. Draw one digit with a mouse, pen or finger. Keyboard users: edit the 8 by 8 grid below"></canvas>
       <div class="row">
         <button type="button" class="quiet" id="clear">Clear</button>
         <button type="button" class="quiet" id="sample">Load a sample 3</button>
         <label class="quiet file-btn">Use a photo<input type="file" accept="image/*" id="photo"></label>
       </div>
       <p class="note" id="photo-note" aria-live="polite"></p>
-      <p class="note">Drag to ink. Alt-drag or right-click to erase. Keyboard: arrows move, Space toggles ink. A photo works best as one digit, dark on light paper, filling most of the frame.</p>
+      <p class="note">Alt-drag or right-click to erase. A photo works best as one digit, dark on light paper.</p>
+      <h2 class="sees">What the model sees</h2>
+      <div class="pad small" id="pad" role="grid" aria-label="8 by 8 image sent to the model. Arrows move, Space toggles a cell"></div>
     </div>
     <div class="answer" aria-live="polite">
       <p class="verdict"><span class="big" id="digit">–</span><span id="conf">Draw a digit to see what the model thinks it is.</span></p>

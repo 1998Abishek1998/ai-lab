@@ -184,6 +184,15 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   background: color-mix(in srgb, var(--ink) calc(var(--v, 0) * 6.25%), var(--sheet));
 }
 .pad button:focus-visible { outline: 2px solid var(--plot); outline-offset: -2px; position: relative; }
+.pad.small { width: 160px; touch-action: auto; }
+.pad.small button { cursor: pointer; }
+.sees { font-size: var(--t-md); margin-top: calc(3 * var(--u)); }
+
+/* the drawing canvas: what you draw on, at 256 px, then converted to the 8x8 grid */
+.draw {
+  display: block; width: min(100%, 320px); aspect-ratio: 1; height: auto;
+  border: 1px solid var(--grid); touch-action: none; cursor: crosshair; background: var(--sheet);
+}
 
 /* charts */
 .chart-wrap { margin: calc(4 * var(--u)) 0 0; }
