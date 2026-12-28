@@ -8,12 +8,47 @@ export function num(cell) {
   return t === "" ? NaN : Number(t);
 }
 
-// numbers-only CSV: no quoted fields, which is all the batch endpoints take
+// CSV as rows of string cells (RFC 4180): "quoted, fields", "" for a quote inside one, new lines inside
+// quotes, CRLF or LF, a UTF-8 BOM (Excel adds one). Unquoted cells are trimmed; blank lines are skipped.
 export function parseCsv(text) {
-  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(",").map((c) => c.trim()));
+  text = text.replace(/^\uFEFF/, "");
+  // fast path: no quotes anywhere, so a plain split is exact (a 1,000,000-row export takes this path)
+  if (!text.includes('"')) {
+    return text.split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(",").map((c) => c.trim()));
+  }
+  const rows = [];
+  let row = [], cell = "", quoted = false, wasQuoted = false;
+  const endCell = () => { row.push(wasQuoted ? cell : cell.trim()); cell = ""; wasQuoted = false; };
+  const endRow = () => {
+    endCell();
+    if (row.length > 1 || row[0] !== "") rows.push(row);  // skip blank lines
+    row = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }   // "" is one quote
+      else quoted = false;
+    } else if (c === '"' && !wasQuoted && cell.trim() === "") {
+      quoted = wasQuoted = true;
+      cell = "";
+    } else if (c === ",") {
+      endCell();
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      endRow();
+    } else if (!(wasQuoted && (c === " " || c === "\t"))) {
+      cell += c;   // spaces after a closing quote are dropped
+    }
+  }
+  if (quoted) throw new Error("The file ends inside a quoted field: a closing quote is missing.");
+  endRow();
+  return rows;
 }
 
-export const MAX_BATCH = 1000;  // same as api/core/config.py
+export const MAX_BATCH = 1000;        // same as api/core/config.py
+export const MAX_VALUES = 1_000_000;  // /anomaly, same as api/core/config.py
 
 // /classify/batch file: CSV of 64 numbers per row (a header row is skipped), or JSON {"images": [...]} or [[...]]
 export function parseImages(text) {
