@@ -2,7 +2,7 @@
 // Run: node tests/test_ui.mjs   (prints ok)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
+import { decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
 
 const throws = (fn, part) => assert.throws(fn, (e) => e.message.includes(part), part);
 const row = (x) => Array(64).fill(x).join(",");
@@ -43,6 +43,18 @@ assert.deepEqual(parseColumn("5\n6", 0), [5, 6]);                         // col
 assert.equal(windowCap(400), 399);
 assert.equal(windowCap(10_000), 500);
 assert.equal(windowCap(3), 2);
+
+// decimate: short series whole; long ones keep every bucket's min and max, so a lone spike survives
+assert.deepEqual(decimate([5, 6, 7]), [[0, 5], [1, 6], [2, 7]]);
+const long = Array(1_000_000).fill(100);
+long[123_457] = 900;   // between any two stride samples of step 500
+long[777_777] = -50;
+const pts = decimate(long);
+assert.ok(pts.length <= 2000, "at most 2 points per bucket");
+assert.ok(pts.some(([i, v]) => i === 123_457 && v === 900), "spike kept");
+assert.ok(pts.some(([i, v]) => i === 777_777 && v === -50), "drop kept");
+assert.ok(pts.every(([i], k) => k === 0 || i > pts[k - 1][0]), "points in index order");
+assert.deepEqual(extent(long), [-50, 900]);   // no RangeError on 1M values, unlike Math.min(...xs)
 
 // ticks: round steps inside the range
 assert.deepEqual(ticks(0, 120, 4), [0, 50, 100]);

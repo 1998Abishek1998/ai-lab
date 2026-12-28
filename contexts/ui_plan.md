@@ -9,7 +9,7 @@ Served by the API itself at `/ui`. No build step, no framework, no npm.
 |---|---|---|
 | Steps | 10 of 11 | Step 10: check in a real browser |
 | Done-when checks | 3 of 4 | 360 px, keyboard-only and reduced-motion check in a browser |
-| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 1 open item done (JS check) | 11 open: 1 owed check, 5 known limits, 5 features |
+| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 3 open items done (JS check, chart resize, spike-safe line) | 9 open: 1 owed check, 3 known limits, 5 features |
 
 Run it: start the API, open http://127.0.0.1:8000/ui/, paste the key on Connect.
 
@@ -217,8 +217,8 @@ Owed checks, do first:
 
 Known limits, fix when they bite:
 
-3. [ ] Charts don't redraw when the window is resized, only on the next input. Add a `ResizeObserver` if it bothers anyone.
-4. [ ] Anomaly line is stride-sampled past 2,000 points (`ponytail:` note in `pages.js`), so a spike between samples can hide in the line. Flagged points are always drawn. Fix: min and max per bucket.
+3. [x] Charts redraw when their width changes (window resize, phone rotation): one `ResizeObserver` in `plot()` keeps each chart's last data and redraws only if the width changed.
+4. [x] Anomaly line keeps the min and max of each of 1,000 buckets (`decimate()` in `logic.js`), so a single-point spike shows even in 1,000,000 values. Also fixed: the y range used `Math.min(...)` over every flagged point, which throws `RangeError` past about 100k of them; it's one loop now (`extent()`). New limit: at most 5,000 flagged dots on the chart (the count and table have all of them), so a low `k` on a huge series can't make a million SVG nodes.
 5. [ ] A million values in the anomaly textarea is slow to paste and parse. Fix: keep an uploaded file's values in memory and show only a summary in the box.
 6. [ ] CSV parser has no quoted fields. Fine for numbers. Fix if a file with text columns needs to work.
 7. [ ] 422 messages are listed in the panel, not under each field. Fine for these short forms. Move them under the field if forms grow.
