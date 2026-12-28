@@ -65,6 +65,16 @@ assert post("/recommend/similar", {"item": 0}, headers={}).status_code == 401
 assert client.post("/anomaly", content="{junk", headers={"Content-Type": "application/json"}).status_code == 401
 print("no key / wrong key: 401")
 
+# ---------- /ui: the browser UI loads without a key, and opens nothing else ----------
+r = client.get("/ui/")
+assert r.status_code == 200 and "<title>ai-lab</title>" in r.text
+assert "default-src 'self'" in r.headers["Content-Security-Policy"]
+for f in ["app.js", "pages.js", "app.css", "fonts/instrument-sans.woff2"]:
+    assert client.get(f"/ui/{f}").status_code == 200, f
+assert client.get("/uix").status_code == 401           # only /ui and /ui/..., not every path starting "ui"
+assert client.get("/ui/../version").status_code == 401  # no way round the key through the static mount
+print("ui: loads without a key, CSP set, API still locked")
+
 # ---------- /anomaly ----------
 r = post("/anomaly", spike)
 assert r.status_code == 200, r.text

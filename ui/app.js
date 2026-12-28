@@ -1,0 +1,277 @@
+// Shell: router, the one fetch wrapper, errors, live updates, charts, CSV.
+// Pages live in pages.js. Plan and reasons: contexts/ui_plan.md
+import * as pages from "./pages.js";
+
+const KEY = "ai-lab-key";  // sessionStorage: gone when the tab closes, never in a URL
+export const getKey = () => sessionStorage.getItem(KEY);
+export const setKey = (k) => sessionStorage.setItem(KEY, k);
+export const forgetKey = () => sessionStorage.removeItem(KEY);
+
+// ---------- DOM ----------
+
+// el("p", {class: "note"}, "text", child): text always goes in as a text node, never as HTML
+export function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === false || v == null) continue;
+    if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    // CSP blocks style="" attributes; setting properties through CSSOM is allowed
+    else if (k === "style") for (const [prop, val] of Object.entries(v)) node.style.setProperty(prop, val);
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  node.append(...children.flat().filter((c) => c != null && c !== false));
+  return node;
+}
+
+// ---------- API ----------
+
+export class ApiError extends Error {
+  constructor(status, message, { fields = [], requestId = null } = {}) {
+    super(message);
+    this.status = status;
+    this.fields = fields;
+    this.requestId = requestId;
+  }
+}
+
+function requestId() {
+  // same charset the server keeps (A-Z a-z 0-9 . _ -), so the id in the log is this one
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The only place that calls fetch. GET when body is undefined, else POST JSON.
+export async function api(path, body, { signal, retried = false } = {}) {
+  const key = getKey();
+  const rid = requestId();
+  if (!key && path !== "/health") {
+    throw new ApiError(401, "Connect first: paste the API key on the Connect page.");
+  }
+  const headers = { "X-Request-ID": rid };
+  if (key) headers["X-API-Key"] = key;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  let r;
+  try {
+    r = await fetch(path, { method: body === undefined ? "GET" : "POST", headers, body: body === undefined ? undefined : JSON.stringify(body), signal });
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    setStatus("bad", "Server unreachable");
+    throw new ApiError(0, "Can't reach the server. Check that it's running and that this page came from it.");
+  }
+  if (r.ok) return r.json();
+  const id = r.headers.get("X-Request-ID") || rid;
+  if ((r.status === 429 || r.status === 503) && !retried) {
+    await sleep(1000);  // one retry: a burst past nginx's limit usually clears in a second
+    return api(path, body, { signal, retried: true });
+  }
+  const detail = await r.json().then((j) => j.detail, () => null);
+  throw toError(r.status, detail, path, id);
+}
+
+function toError(status, detail, path, requestId) {
+  const opts = { requestId };
+  switch (status) {
+    case 401:
+      setStatus("bad", "Key refused");
+      return new ApiError(401, "The server refused the key. Paste it again on the Connect page.", opts);
+    case 404:
+      // the server's own 404s (unknown user or item) carry a message; a route it doesn't serve says "Not Found"
+      return new ApiError(404, typeof detail === "string" && detail !== "Not Found"
+        ? `Not found: ${detail}.`
+        : `This server doesn't serve ${path}. Its ROUTES setting leaves it out.`, opts);
+    case 413:
+      return new ApiError(413, "Too big for one request (over 32 MB). Split it into smaller files.", opts);
+    case 422: {
+      const fields = Array.isArray(detail) ? detail.map((d) => ({
+        name: String(d.loc?.[1] ?? ""),
+        where: (d.loc ?? []).slice(1).map((p) => (typeof p === "number" ? `row ${p + 1}` : p)).join(", "),
+        msg: d.msg,
+      })) : [];
+      return new ApiError(422, "The server refused some inputs:", { ...opts, fields });
+    }
+    case 429:
+    case 503:
+      return new ApiError(status, "The server is busy. Wait a few seconds and try again.", opts);
+    default:
+      return new ApiError(status, `The server failed with status ${status}. Quote the request id below when reporting it.`, opts);
+  }
+}
+
+// ---------- errors on the page ----------
+
+export function showError(box, err, root) {
+  if (!box) return;
+  box.hidden = false;
+  box.replaceChildren(el("p", {}, err.message || String(err)));
+  if (err.fields?.length) box.append(el("ul", {}, err.fields.map((f) => el("li", {}, `${f.where || "body"}: ${f.msg}`))));
+  if (err.requestId) {
+    const copy = el("button", { type: "button", class: "quiet", onclick: () => navigator.clipboard?.writeText(err.requestId).then(() => (copy.textContent = "Copied")) }, "Copy");
+    box.append(el("p", { class: "rid" }, "Request id ", el("code", {}, err.requestId), copy));
+  }
+  for (const f of err.fields ?? []) {
+    root?.querySelector(`[name="${CSS.escape(f.name)}"]`)?.setAttribute("aria-invalid", "true");
+  }
+}
+
+export function clearError(box, root) {
+  if (box) { box.hidden = true; box.replaceChildren(); }
+  root?.querySelectorAll("[aria-invalid]").forEach((n) => n.removeAttribute("aria-invalid"));
+}
+
+// ---------- live updates ----------
+
+// Debounce, then abort the request still in flight, so a slow answer never paints over a newer one.
+// Also keeps a dragged slider well under nginx's 20 requests/s.
+export function live(run, wait = 150) {
+  let timer, ctrl;
+  return () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      ctrl?.abort();
+      ctrl = new AbortController();
+      try { await run(ctrl.signal); } catch (e) { if (e.name !== "AbortError") throw e; }
+    }, wait);
+  };
+}
+
+// ---------- status in the sidebar ----------
+
+export function setStatus(state, text) {
+  document.getElementById("status").dataset.state = state;
+  document.getElementById("status-text").textContent = text;
+}
+
+export async function checkServer() {
+  try {
+    await api("/health");
+  } catch {
+    return;  // api() already set "Server unreachable"
+  }
+  if (!getKey()) return setStatus("off", "Online, no key yet");
+  try {
+    const v = await api("/version");
+    setStatus("on", `Connected, ${v.git_sha.slice(0, 7)}`);
+    return v;
+  } catch { /* api() set "Key refused" */ }
+}
+
+// ---------- charts (plain SVG) ----------
+
+const NS = "http://www.w3.org/2000/svg";
+function s(tag, attrs = {}) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  return n;
+}
+
+export function ticks(lo, hi, count = 5) {
+  const raw = (hi - lo) / count || 1;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+  const out = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) out.push(+t.toFixed(10));
+  return out;
+}
+
+// plot(svg, {line: [[x, y], ...], dots: [[x, y], ...], marker: [x, y], x: [lo, hi], y: [lo, hi], xTicks, xFmt, yFmt})
+export function plot(svg, { line = [], dots = [], marker, x, y, xTicks, xFmt = String, yFmt = String, quiet = false }) {
+  const W = svg.clientWidth || 600, H = svg.clientHeight || 260;
+  const L = 44, R = 8, T = 8, B = 24;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const sx = (v) => L + ((v - x[0]) / (x[1] - x[0] || 1)) * (W - L - R);
+  const sy = (v) => H - B - ((v - y[0]) / (y[1] - y[0] || 1)) * (H - T - B);
+  const parts = [];
+  for (const t of ticks(y[0], y[1], 4)) {
+    parts.push(s("line", { class: "axis", x1: L, x2: W - R, y1: sy(t), y2: sy(t), "stroke-opacity": 0.6 }));
+    const label = s("text", { class: "tick", x: L - 8, y: sy(t) + 4, "text-anchor": "end" });
+    label.textContent = yFmt(t);
+    parts.push(label);
+  }
+  for (const t of xTicks ?? ticks(x[0], x[1], 6)) {
+    const label = s("text", { class: "tick", x: sx(t), y: H - 6, "text-anchor": "middle" });
+    label.textContent = xFmt(t);
+    parts.push(label);
+  }
+  if (line.length) {
+    parts.push(s("polyline", { class: `line draw${quiet ? " quiet" : ""}`, points: line.map(([a, b]) => `${sx(a).toFixed(1)},${sy(b).toFixed(1)}`).join(" ") }));
+  }
+  for (const [a, b] of dots) parts.push(s("circle", { class: "flag", cx: sx(a), cy: sy(b), r: 5 }));
+  if (marker) {
+    parts.push(s("line", { class: "marker", x1: sx(marker[0]), x2: sx(marker[0]), y1: T, y2: H - B }));
+    parts.push(s("circle", { class: "marker-dot", cx: sx(marker[0]), cy: sy(marker[1]), r: 6 }));
+  }
+  svg.replaceChildren(...parts);
+}
+
+// ---------- files and tables ----------
+
+// numbers-only CSV: no quoted fields, which is all the batch endpoints take
+export function parseCsv(text) {
+  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(",").map((c) => c.trim()));
+}
+
+export function download(name, rows) {
+  const url = URL.createObjectURL(new Blob([rows.map((r) => r.join(",")).join("\n") + "\n"], { type: "text/csv" }));
+  el("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function table(headers, rows, { limit = 50, bad } = {}) {
+  const shown = rows.slice(0, limit);
+  return el("div", { class: "table-wrap" },
+    el("table", { class: "table" },
+      el("thead", {}, el("tr", {}, headers.map((h) => el("th", { scope: "col" }, h)))),
+      el("tbody", {}, shown.map((r) => el("tr", {}, r.map((c, i) => el("td", { class: bad?.(r, i) ? "bad" : null }, String(c))))))),
+    rows.length > limit ? el("p", { class: "note" }, `Showing ${limit} of ${rows.length.toLocaleString()} rows. The download has all of them.`) : null);
+}
+
+// A batch section: choose file, parse it here, post it, show a table and offer the CSV.
+export function wireBatch(section, { parse, run, name }) {
+  const file = section.querySelector('input[type="file"]');
+  const btn = section.querySelector("[data-run]");
+  const box = section.querySelector(".error");
+  const out = section.querySelector("[data-out]");
+  btn.addEventListener("click", async () => {
+    clearError(box);
+    out.replaceChildren();
+    if (!file.files[0]) return showError(box, { message: "Choose a file first." });
+    let input;
+    try { input = parse(await file.files[0].text()); } catch (e) { return showError(box, e); }
+    btn.disabled = true;
+    btn.textContent = "Running…";
+    try {
+      const { headers, rows, bad } = await run(input);
+      out.append(
+        el("div", { class: "row" }, el("button", { type: "button", class: "quiet", onclick: () => download(name, [headers, ...rows]) }, `Download ${name}`)),
+        table(headers, rows, { bad }));
+    } catch (e) {
+      showError(box, e);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Run file";
+    }
+  });
+}
+
+// ---------- router ----------
+
+const TITLES = { connect: "Connect", digits: "Digits", delivery: "Delivery time", anomaly: "Anomalies", search: "Glossary search", recommend: "Recommendations", generate: "Text generator" };
+
+function route(focus) {
+  const name = location.hash.replace(/^#\/?/, "") || (getKey() ? "digits" : "connect");
+  const main = document.getElementById("main");
+  const tpl = document.getElementById(`page-${name}`) ?? document.getElementById("page-missing");
+  main.replaceChildren(tpl.content.cloneNode(true));
+  for (const a of document.querySelectorAll('nav[aria-label="Models"] a')) {
+    if (a.getAttribute("href") === `#/${name}`) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  document.title = `${TITLES[name] ?? "Not found"}, ai-lab`;
+  pages[name]?.(main);
+  if (focus) main.focus();
+}
+
+window.addEventListener("hashchange", () => route(true));
+route(false);
+checkServer();

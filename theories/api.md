@@ -110,6 +110,15 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 
 `*.pem` is in `.gitignore`. Never commit the key file or `API_KEY`.
 
+## Browser UI
+
+`ui/` is served at `/ui/` by the same process: open http://127.0.0.1:8000/ui/, paste the key on Connect. Plan and design: [contexts/ui_plan.md](../contexts/ui_plan.md).
+
+- `/ui` and `/ui/...` need no key (static files, no data). Every API call the page makes still sends `X-API-Key`, so nothing else opens up.
+- The key is kept in `sessionStorage`: gone when the tab closes, never in a URL.
+- `/ui` responses carry `Content-Security-Policy: default-src 'self'`: no inline script, no CDN. Fonts are in `ui/fonts/`.
+- Same origin as the API, so no CORS. Behind nginx it goes through `location /` like any other path.
+
 ## Security
 
 | Protection | How | Response |
@@ -118,6 +127,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=127.0.0.1" \
 | Fail closed | No key, a key under 32 characters, a name used twice or two clients sharing a key: the server refuses to start | crash at startup |
 | Rate limit | nginx, 20 requests/s per key (per IP without one), burst 40 | `429` |
 | HTTPS | nginx in `docker-compose.yml` (TLS 1.2+, HSTS, port 80 redirects), or uvicorn `--ssl-keyfile/--ssl-certfile` on its own | plain HTTP is redirected |
+| Open UI files | `/ui` and `/ui/...` skip the key check, nothing else does: `/uix` and `/ui/../version` are still `401`. CSP `default-src 'self'` on them | none |
 | Body size cap | Over 32 MB: the app checks `Content-Length` before parsing, nginx also caps chunked bodies | `413` |
 | Strict input | `"3"` and `true` are not numbers. `NaN` and `Infinity` are rejected. Unknown fields (a typo like `windw`) are errors. Lengths and ranges checked | `422` |
 | No echo | Error messages say which field and why, never repeat the input back | `422` |

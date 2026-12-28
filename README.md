@@ -24,6 +24,7 @@ pip install -r requirements.txt  # first time only; pinned. requirements-server.
 | `apps/classify.py` | Digit classifier, `64 → 32 → 10` net from scratch, 98.3% test accuracy | `python3 -m apps.classify` (also saves the model) |
 | `apps/tiny_lm.py` | Byte-level language model (any language), embeddings + one causal attention head, hand-written backprop. Test loss per byte 2.55 vs bigram 2.88 vs random 5.55, prints a sample | `python3 -m apps.tiny_lm [file ...]` (default: the notes; also saves the model) |
 | `api/` | One FastAPI server for the apps, behind an API key. Batch endpoints, cache, load shedding | see below |
+| `ui/` | Browser UI for every endpoint: draw a digit, drag delivery sliders, chart anomalies, search, recommend, generate. Plain HTML/CSS/JS, served by the API. Plan: [contexts/ui_plan.md](contexts/ui_plan.md) | start the API, open http://127.0.0.1:8000/ui/ |
 | `Dockerfile` | Serving image: API plus trained weights, production uvicorn flags | `docker build -t ai-lab .` |
 | `docker-compose.yml`, `deploy/nginx.conf` | Production layout: nginx (TLS, rate limits, body cap) in front of the API and a separate `/search` service | `docker compose up --build -d` |
 | `.github/workflows/ci.yml` | Every push: maths checks, API tests, image build and health check | runs on GitHub |
@@ -37,7 +38,7 @@ python3 -m apps.recommend   # train once, saves apps/recommend_weights.npz
 python3 -m apps.train       # train once, saves apps/delivery_weights.npz
 python3 -m apps.tiny_lm     # train once, saves apps/tiny_lm_weights.npz
 export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
-uvicorn api.main:app --reload  # docs at http://127.0.0.1:8000/docs
+uvicorn api.main:app --reload  # docs at http://127.0.0.1:8000/docs, UI at http://127.0.0.1:8000/ui/
 python3 -m tests.test_api      # prints ok
 ```
 
@@ -49,5 +50,6 @@ Scaling numbers and what to batch: [theories/api.md](theories/api.md#scaling).
 - [theories/notes.md](theories/notes.md): what each file taught, results and gotchas.
 - [theories/api.md](theories/api.md): API structure, security, endpoints, examples and errors.
 - [contexts/anomaly.md](contexts/anomaly.md): anomaly detection notes.
+- [contexts/ui_plan.md](contexts/ui_plan.md): the browser UI: features, architecture, design system.
 - [contexts/delivery_v2.md](contexts/delivery_v2.md): delivery time v2 plan, results, and why the time split matters.
 - [plan.md](plan.md): what to build next.
