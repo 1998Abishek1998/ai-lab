@@ -15,9 +15,11 @@ Docs:  http://127.0.0.1:8000/docs   ("Authorize" button takes the key)
 Request flow:  routes (path, auth)  ->  controllers (schema in/out)  ->  services (model)  ->  apps/ (maths)
 """
 from importlib import import_module
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.staticfiles import StaticFiles
 
 from api.core.access_log import access_log
 from api.core.config import ROUTES
@@ -36,3 +38,6 @@ app.add_exception_handler(RequestValidationError, validation_error)
 # only the chosen route files are imported, so only their models load
 for name in ["health", "version", *chosen]:
     app.include_router(import_module(f"api.routes.{name}").router)
+
+# browser UI at /ui (see contexts/ui_plan.md); guard lets it through without a key
+app.mount("/ui", StaticFiles(directory=Path(__file__).parents[1] / "ui", html=True), name="ui")

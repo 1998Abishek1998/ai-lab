@@ -42,11 +42,22 @@ secured = [Depends(require_key)]
 # no key needed: health checks and the docs pages (they hold no data)
 OPEN_PATHS = {"/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 
+# the browser UI (ui/): static files only, no data. Its API calls still send the key
+UI_CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+
+def is_ui(path: str) -> bool:
+    return path == "/ui" or path.startswith("/ui/")
+
 
 async def guard(request: Request, call_next):
     """Runs before FastAPI reads the body. Without it, FastAPI parses the JSON
     first and only then runs require_key, so anyone without a key could make
     the server parse 32 MB."""
+    if is_ui(request.url.path):
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = UI_CSP
+        return response
     if request.url.path not in OPEN_PATHS:
         request.state.client = client_for(request.headers.get("x-api-key"))
         if request.state.client is None:

@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ai-lab</title>
+<link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+  <header class="side">
+    <a class="brand" href="#/connect">ai-lab</a>
+    <p class="status" id="status" data-state="off"><span class="dot" aria-hidden="true"></span><span id="status-text">Not connected</span></p>
+    <nav aria-label="Models">
+      <a href="#/connect">Connect</a>
+      <a href="#/digits">Digits</a>
+      <a href="#/delivery">Delivery time</a>
+      <a href="#/anomaly">Anomalies</a>
+      <a href="#/search">Glossary search</a>
+      <a href="#/recommend">Recommendations</a>
+      <a href="#/generate">Text generator</a>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<!-- one template per page; pages.js wires each one up -->
+
+<template id="page-connect">
+  <h1>Connect</h1>
+  <p class="lede">Paste the API key the server was started with. It stays in this tab only and is gone when you close it.</p>
+  <form class="key-form" id="key-form">
+    <label class="field grow"><span>API key</span>
+      <input type="password" name="key" autocomplete="off" spellcheck="false" required minlength="32" placeholder="32 or more characters">
+    </label>
+    <button>Connect</button>
+    <button type="button" class="quiet" id="forget">Forget key</button>
+  </form>
+  <div class="error" role="alert" hidden></div>
+  <section class="facts-block" id="facts" hidden>
+    <h2>What this server runs</h2>
+    <p class="note">Two servers giving different answers? Compare these.</p>
+    <dl class="facts" id="facts-list"></dl>
+  </section>
+</template>
+
+<template id="page-digits">
+  <h1>Digits</h1>
+  <p class="path">POST /classify</p>
+  <p class="lede">Draw a digit. The model learned from 8×8 scans, so draw it big and centred.</p>
+  <div class="bench">
+    <div class="sheet">
+      <div class="pad" id="pad" role="grid" aria-label="8 by 8 drawing pad"></div>
+      <div class="row">
+        <button type="button" class="quiet" id="clear">Clear</button>
+        <button type="button" class="quiet" id="sample">Load a sample 3</button>
+      </div>
+      <p class="note">Drag to ink. Alt-drag or right-click to erase. Keyboard: arrows move, Space toggles ink.</p>
+    </div>
+    <div class="answer" aria-live="polite">
+      <p class="verdict"><span class="big" id="digit">–</span><span id="conf">Draw a digit to see what the model thinks it is.</span></p>
+      <ol class="bars" id="bars"></ol>
+    </div>
+  </div>
+  <div class="error" role="alert" hidden></div>
+  <section class="batch" id="batch-digits">
+    <h2>Many images at once</h2>
+    <p class="path">POST /classify/batch</p>
+    <p class="note">CSV with 64 numbers from 0 to 16 per row, or JSON <code>{"images": [[64 numbers], ...]}</code>. Up to 1,000 rows. One bad row stops the whole file.</p>
+    <div class="row">
+      <input type="file" accept=".csv,.json,.txt" aria-label="Image file">
+      <button type="button" data-run>Run file</button>
+    </div>
+    <div class="error" role="alert" hidden></div>
+    <div data-out></div>
+  </section>
+</template>
+
+<template id="page-delivery">
+  <h1>Delivery time</h1>
+  <p class="path">POST /delivery</p>
+  <p class="lede">Move a slider and the prediction updates. Ranges are the training data's: outside them the model would be guessing.</p>
+  <div class="bench">
+    <div class="controls">
+      <label class="field"><span>Distance <output name="distance_km"></output> km</span>
+        <input type="range" name="distance_km" min="0.5" max="15" step="0.5" value="5"></label>
+      <label class="field"><span>Traffic <output name="traffic"></output></span>
+        <input type="range" name="traffic" min="0" max="1" step="0.05" value="0.2"></label>
+      <label class="field"><span>Time of day <output name="hour"></output></span>
+        <input type="range" name="hour" min="0" max="23.75" step="0.25" value="17.5"></label>
+    </div>
+    <div class="answer" aria-live="polite">
+      <p class="verdict"><span class="big" id="minutes">–</span><span>minutes</span></p>
+    </div>
+  </div>
+  <div class="error" role="alert" hidden></div>
+  <figure class="sheet chart-wrap">
+    <figcaption>Minutes across the day, for this distance and traffic. The model misses the real rush-hour peaks at 8:30 and 17:30 and learns one smooth hump instead.</figcaption>
+    <svg class="chart" id="curve" role="img" aria-label="Predicted minutes by hour of day"></svg>
+  </figure>
+  <section class="batch" id="batch-delivery">
+    <h2>Many trips at once</h2>
+    <p class="path">POST /delivery/batch</p>
+    <p class="note">CSV with a header row <code>distance_km,traffic,hour</code>. Up to 1,000 rows. The download adds a <code>minutes</code> column.</p>
+    <div class="row">
+      <input type="file" accept=".csv,.txt" aria-label="Trips file">
+      <button type="button" data-run>Run file</button>
+    </div>
+    <div class="error" role="alert" hidden></div>
+    <div data-out></div>
+  </section>
+</template>
+
+<template id="page-anomaly">
+  <h1>Anomalies</h1>
+  <p class="path">POST /anomaly</p>
+  <p class="lede">A point is flagged when it sits more than <var>k</var> standard deviations from the <var>window</var> values before it.</p>
+  <div class="bench">
+    <div class="controls">
+      <label class="field"><span>Values, in time order</span>
+        <textarea name="values" rows="5" spellcheck="false" placeholder="100, 101, 99, 100, 180"></textarea></label>
+      <div class="row">
+        <button type="button" class="quiet" id="make">Make sample data</button>
+        <label class="quiet file-btn">Load a CSV column<input type="file" accept=".csv,.txt" id="file"></label>
+        <label class="field inline"><span>Column</span><input type="number" id="column" min="1" value="1"></label>
+      </div>
+    </div>
+    <div class="controls">
+      <label class="field"><span>Window <output name="window"></output> values</span>
+        <input type="range" name="window" min="2" max="200" step="1" value="50"></label>
+      <label class="field"><span>Threshold k <output name="k"></output></span>
+        <input type="range" name="k" min="0.5" max="6" step="0.1" value="3"></label>
+      <p class="note">Lower k flags more. A window of about one normal cycle works best.</p>
+    </div>
+  </div>
+  <div class="error" role="alert" hidden></div>
+  <figure class="sheet chart-wrap">
+    <figcaption aria-live="polite" id="summary">Paste values or make sample data.</figcaption>
+    <svg class="chart" id="chart" role="img" aria-label="Values with flagged points"></svg>
+  </figure>
+  <div id="table"></div>
+</template>
+
+<template id="page-search">
+  <h1>Glossary search</h1>
+  <p class="path">POST /search</p>
+  <p class="lede">Ask in your own words. It finds entries by meaning, so they don't need to share your words.</p>
+  <form class="key-form" id="search-form">
+    <label class="field grow"><span>Question</span>
+      <input type="search" name="question" maxlength="500" required placeholder="how do I measure the angle between vectors"></label>
+    <label class="field inline"><span>Results</span><input type="number" name="k" min="1" max="20" value="5"></label>
+    <button>Find entries</button>
+  </form>
+  <div class="error" role="alert" hidden></div>
+  <p class="note warn" id="weak" hidden>Nothing in the glossary matches well (best score under 0.3). These are the closest anyway.</p>
+  <ol class="hits" id="hits" aria-live="polite"></ol>
+</template>
+
+<template id="page-recommend">
+  <h1>Recommendations</h1>
+  <p class="path">POST /recommend</p>
+  <p class="lede">Items a user hasn't rated yet, best first. Pick any item to see the ones people liked alongside it.</p>
+  <form class="key-form" id="rec-form">
+    <label class="field"><span>User id, 0 to 1999</span><input type="number" name="user" min="0" value="0"></label>
+    <label class="field inline"><span>Items</span><input type="number" name="n" min="1" max="50" value="10"></label>
+    <button>Recommend</button>
+    <button type="button" class="quiet" id="new-user">For a new user</button>
+  </form>
+  <div class="error" role="alert" hidden></div>
+  <div class="bench">
+    <section aria-live="polite">
+      <h2 id="rec-title">Picks</h2>
+      <p class="note" id="rec-note">Choose a user to see their picks.</p>
+      <ol class="items" id="rec-items"></ol>
+    </section>
+    <section aria-live="polite">
+      <h2>Similar items</h2>
+      <p class="path">POST /recommend/similar</p>
+      <nav class="trail" id="trail" aria-label="Items visited"></nav>
+      <p class="note" id="sim-note">Pick an item on the left.</p>
+      <ol class="items" id="sim-items"></ol>
+    </section>
+  </div>
+</template>
+
+<template id="page-generate">
+  <h1>Text generator</h1>
+  <p class="path">POST /generate</p>
+  <p class="lede">A tiny model that writes one byte at a time, seeing only the last 32. Expect markdown-shaped half-words, not sentences.</p>
+  <form id="gen-form" class="stack">
+    <label class="field"><span>Start the text with</span>
+      <textarea name="prompt" rows="2" maxlength="500" required>The </textarea></label>
+    <div class="bench three">
+      <label class="field"><span>Length <output name="length"></output> bytes</span>
+        <input type="range" name="length" min="1" max="1000" step="1" value="200"></label>
+      <label class="field"><span>Temperature <output name="temperature"></output></span>
+        <input type="range" name="temperature" min="0.1" max="2" step="0.1" value="0.8"></label>
+      <label class="field"><span>Seed, optional</span>
+        <input type="number" name="seed" min="0" placeholder="random each time"></label>
+    </div>
+    <div class="row">
+      <button>Write text</button>
+      <button type="button" class="quiet" id="again" disabled>Same seed again</button>
+    </div>
+    <p class="note">Low temperature is safer and repetitive, high is wilder. The same seed and settings always write the same text.</p>
+  </form>
+  <div class="error" role="alert" hidden></div>
+  <p class="gen" id="out" aria-live="polite"></p>
+</template>
+
+<template id="page-missing">
+  <h1>Page not found</h1>
+  <p class="lede">Pick a model from the list.</p>
+</template>
+</body>
+</html>

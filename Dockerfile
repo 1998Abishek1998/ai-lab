@@ -18,6 +18,7 @@ COPY theories/glossary.md theories/glossary.md
 COPY utils utils
 COPY apps apps
 COPY api api
+COPY ui ui
 
 RUN useradd --system app
 USER app
