@@ -58,7 +58,7 @@ python3 -m apps.classify    # train once: saves apps/classify_weights.npz, which
 python3 -m apps.train       # train once: saves apps/delivery_weights.npz, which the server loads
 export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
 
-uvicorn api.main:app --reload                                    # dev, http://127.0.0.1:8000
+uvicorn api.main:app --reload --reload-include '*.npz'           # dev, http://127.0.0.1:8000; also restarts after a retrain
 uvicorn api.main:app --workers 4 --host 0.0.0.0 \
   --ssl-keyfile key.pem --ssl-certfile cert.pem             # prod, https, one process per CPU core
 ```
@@ -231,7 +231,7 @@ Drops are flagged as well as spikes: the rule uses `|z|`.
 
 The input must look like the training images: one digit, roughly centred, ink is the high value. A photo has to be converted first (grayscale, invert so ink is high, crop, shrink to 8×8, scale to 0..16). The server divides by 16 itself, same as training.
 
-The browser UI does this conversion ("Use a photo" on the Digits page, `photoToPixels()` in `ui/logic.js`), the way the training scans were made: a 32×32 black-and-white crop, then ink pixels per 4×4 block. On the 360 test digits turned into blurred, rotated photos it scores 92% (98.3% on the clean scans). On printed font digits about 66%: the model learned handwriting. Drawing on the Digits page goes through the same preparation: a digit drawn small, off-centre or flat scores 91% on the test digits, against 31% when the drawing was sent as drawn. Known miss: a round or flat 0 reads as 3, a model limit (see `contexts/ui_plan.md`).
+The browser UI does this conversion ("Use a photo" on the Digits page, `photoToPixels()` in `ui/logic.js`), the way the training scans were made: a 32×32 black-and-white crop, then ink pixels per 4×4 block. On the 360 test digits turned into blurred, rotated photos it scores 97% (98.3% on the clean scans), printed font digits 85%. Drawing on the Digits page goes through the same preparation: a digit drawn small, off-centre or flat scores 97%, against 31% when the drawing was sent as drawn. The model is trained on varied copies of the digits prepared the same way, so round 0s and open 6s read right (see `theories/notes.md`).
 
 ### Response
 
@@ -252,9 +252,9 @@ curl -X POST https://127.0.0.1:8443/classify \
 
 | Input | Result |
 |---|---|
-| a handwritten 3 (above) | digit 3, probability 0.9996, `unsure: false` |
-| a 0 the model never saw | digit 0, probability 0.9984, `unsure: false` |
-| a blank image (64 zeros) | digit 4, probability 0.2448, `unsure: true` |
+| a handwritten 3 (above) | digit 3, probability 0.9999, `unsure: false` |
+| a 0 the model never saw | digit 0, probability 0.9999, `unsure: false` |
+| a blank image (64 zeros) | digit 4, probability 0.3518, `unsure: true` |
 | all 360 unseen test digits | 98.3% correct |
 
 The net always picks a digit, even for a blank image or a letter. `unsure` is the guard.

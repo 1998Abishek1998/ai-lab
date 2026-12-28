@@ -7,7 +7,7 @@ Setup: python3 -m apps.classify                           (train, saves apps/cla
        export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
        export API_KEYS="shop=<key>,mobile=<key>"           (or one key per client)
        export ROUTES=search                               (optional: serve only some endpoints, default all)
-Run:   uvicorn api.main:app --reload                      (dev, http)
+Run:   uvicorn api.main:app --reload --reload-include '*.npz'  (dev, http; restarts after a retrain too)
        uvicorn api.main:app --workers 4 --host 0.0.0.0 \\
          --ssl-keyfile key.pem --ssl-certfile cert.pem    (prod, https, one process per CPU core)
 Docs:  http://127.0.0.1:8000/docs   ("Authorize" button takes the key)

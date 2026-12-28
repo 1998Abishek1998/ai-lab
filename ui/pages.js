@@ -103,11 +103,21 @@ export function digits(root) {
     });
   };
 
+  // no extra wait: strokes are already throttled below, and live() aborts an older request so answers
+  // stay in order. A stroke that doesn't change the 8x8 image (most moves) sends nothing.
+  let sent = "";
   const go = live(async (signal) => {
+    const key = v.join(",");
+    if (key === sent) return;
+    sent = key;
     clearError(box);
     if (v.every((x) => x === 0)) return render(null);
-    try { render(await api("/classify", { pixels: v }, { signal })); } catch (e) { if (e.name === "AbortError") throw e; showError(box, e); }
-  }, 80);
+    try { render(await api("/classify", { pixels: v }, { signal })); } catch (e) {
+      if (e.name === "AbortError") throw e;
+      sent = "";  // let the same image be tried again
+      showError(box, e);
+    }
+  }, 0);
 
   // Draw on a 256 px canvas, not on the 8x8 grid: the training digits were written large, then cropped,
   // scaled to full height and centred before being counted down to 8x8. photoToPixels does the same here,
@@ -128,8 +138,15 @@ export function digits(root) {
     draw();
     go();
   };
-  let convertTimer;
-  const convertSoon = () => { clearTimeout(convertTimer); convertTimer = setTimeout(fromCanvas, 60); };
+  // throttle, not debounce: while drawing, convert at most every 100 ms (a debounce restarted on every
+  // move and only answered once the pen stopped). Lifting the pen converts at once.
+  let lastConvert = 0, convertTimer = null;
+  const convertSoon = () => {
+    const wait = 100 - (performance.now() - lastConvert);
+    if (wait <= 0) { lastConvert = performance.now(); fromCanvas(); }
+    else convertTimer ??= setTimeout(() => { convertTimer = null; lastConvert = performance.now(); fromCanvas(); }, wait);
+  };
+  const convertNow = () => { clearTimeout(convertTimer); convertTimer = null; lastConvert = performance.now(); fromCanvas(); };
 
   let painting = false, prev = null;
   const point = (e) => {
@@ -153,15 +170,14 @@ export function digits(root) {
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!painting) return;
-    const p = point(e);
+    // every point the browser sampled since the last event, so a fast stroke stays smooth
     ctx.beginPath();
     ctx.moveTo(...prev);
-    ctx.lineTo(...p);
+    for (const ev of e.getCoalescedEvents?.() ?? [e]) ctx.lineTo(...(prev = point(ev)));
     ctx.stroke();
-    prev = p;
     convertSoon();
   });
-  const stop = () => { if (painting) { painting = false; fromCanvas(); } };
+  const stop = () => { if (painting) { painting = false; convertNow(); } };
   canvas.addEventListener("pointerup", stop);
   canvas.addEventListener("pointercancel", stop);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());

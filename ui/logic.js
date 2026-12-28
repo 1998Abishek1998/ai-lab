@@ -166,7 +166,8 @@ export function inlineRuns(text) {
 // ponytail: one global background level; a shadow across the photo reads as ink. Adaptive (local) threshold if that bites
 // calibration knob. sklearn's training digits have ~310 of 1,024 cells on, in every class. Measured on the
 // 360 unseen test digits as blurred, rotated, noisy photos: 0 (never thicken) 92%, 250 92%, 300 94%;
-// on 160 font digits 62%, 62%, 65%. Above 300 adds nothing. (The model itself: 98.3% on the clean scans.)
+// on 160 font digits 62%, 62%, 65%. Above 300 adds nothing. (Measured with the first model, before it was trained
+// on varied copies; with the current one: photos 97%, fonts 85%.)
 // 250, not 300: at 300 a real training-style digit (the sample 3 has 267 cells on) gets thickened and altered.
 // A digit that already looks like the training data must come through unchanged; pen strokes still get thickened.
 export const MIN_ON = 250;

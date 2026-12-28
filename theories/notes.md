@@ -440,17 +440,31 @@ Watch out for:
 
 ## apps/classify.py
 
-Digit classifier, `64 → 32 → 10` net (relu, then softmax), trained from scratch on sklearn's bundled 8×8 digits. Run `python3 -m apps.classify`.
+Digit classifier, `64 → 64 → 10` net (relu, then softmax), trained from scratch on sklearn's bundled 8×8 digits plus 9 varied copies of each training digit. Run `python3 -m apps.classify` (about 40 s).
 
 - Loss: mean cross-entropy over the batch. Gradient at the logits is `(probs - one_hot) / n`, then the chain rule carries it back through `W2`, relu, `W1`.
 - Gradient check against finite differences: relative error `~6e-11`.
-- Full-batch gradient descent, `lr 0.5`, 500 steps, 80/20 shuffled split:
+- Full-batch gradient descent, `lr 0.5`, 3,000 steps, 80/20 shuffled split, 14,370 training rows (1,437 originals + 9 copies each):
 
 ```
-step    0  train loss 2.311  test loss 2.342
-step  500  train loss 0.046  test loss 0.066
-accuracy  train 0.994  test 0.983  guessing 0.108
+step    0  train loss 2.481  test loss 2.515
+step 3000  train loss 0.043  test loss 0.048
+accuracy  train 0.999  test 0.983  guessing 0.108
+accuracy on varied copies of the unseen test digits 0.961
 ```
+
+Why the copies (`augment()`): the first model (`64 → 32 → 10`, originals only, 500 steps) also scored 98.3% on the test scans, but drawings in the browser broke it. A round 0 read as 3, an open-looped 6 read as 3, 98% sure. The 1,437 scans show each digit one tidy way. Each copy is a training digit at 64×64, rotated up to 10°, stretched sideways 0.7 to 1.3, slanted up to 0.3, cut back to ink at a random threshold (thicker or thinner strokes), then prepared exactly as the UI prepares a drawing (`normalise()`, the Python twin of `photoToPixels()` in `ui/logic.js`). Copies come from training rows only, so the test stays unseen.
+
+| Test (unseen digits) | Before | After |
+|---|---|---|
+| Clean scans | 98.3% | 98.3% |
+| Drawn small, off-centre, flat, then prepared | 91% | 97% |
+| Drawn with the UI's 18 px brush | 84% | 89% |
+| Blurred, rotated photos | 92% | 97% |
+| Digits typed in 8 fonts | 66% | 85% |
+| Round and flat 0s (12) | 50% | 100% |
+
+With 32 hidden units and 500 steps the copies cost clean accuracy (97.5%); 64 units and 3,000 steps win it back.
 
 Watch out for:
 - Shuffle before splitting. Data is often stored in some order (by class, time or source), and a plain cut carries that order into the test set.
