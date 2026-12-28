@@ -116,6 +116,24 @@ assert.ok(one.reduce((a, b) => a + b) >= MIN_ON * 0.9, `thin stroke thickened: $
 assert.ok([0, 1, 6, 7].every((c) => one.filter((_, i) => (i & 7) === c).every((x) => x === 0)), "ink only in the middle columns");
 assert.ok(photoToPixels(...photoOf(SAMPLE, { scale: 0.75, W: 40, H: 40, ox: 8, oy: 8 })).reduce((a, b) => a + b) > 100, "a tiny photo still works");
 
+// the flat oval from the bug report (a 0 drawn in rows 1-4, full width, at the top: the model said 7 at 98%).
+// After normalising it must fill the height, sit in the centre and be narrower than tall, like a training 0
+const oval = [0,0,6,6,6,6,6,6, 0,6,16,16,16,16,16,16, 6,16,16,6,6,6,6,16, 6,16,6,6,6,6,16,16, 6,16,16,16,16,16,16,6, 0,6,6,6,6,6,6,0, 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0];
+const ovalPhoto = new Float32Array(256 * 256).fill(1);
+for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) if (oval[(y >> 5) * 8 + (x >> 5)] === 16) ovalPhoto[y * 256 + x] = 0;
+const fixed = photoToPixels(ovalPhoto, 256, 256);
+const rowsInked = [0, 1, 2, 3, 4, 5, 6, 7].filter((r) => fixed.slice(r * 8, r * 8 + 8).some((x) => x > 4));
+const colsInked = [0, 1, 2, 3, 4, 5, 6, 7].filter((c) => fixed.some((x, i) => (i & 7) === c && x > 4));
+assert.deepEqual(rowsInked, [0, 1, 2, 3, 4, 5, 6, 7], "fills all 8 rows");
+assert.ok(colsInked.length < 8, `narrower than tall, not edge to edge: columns ${colsInked}`);
+assert.ok(Math.abs((colsInked[0] + colsInked.at(-1)) / 2 - 3.5) <= 0.5, "centred");
+// a digit the same shape anywhere on the canvas, at any size, gives the same 8x8
+const at = (ox, oy, scale) => { const g = new Float32Array(256 * 256).fill(1);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { const by = Math.floor((y - oy) / scale), bx = Math.floor((x - ox) / scale);
+    if (by >= 0 && by < 32 && bx >= 0 && bx < 32 && SAMPLE[(by >> 2) * 8 + (bx >> 2)] >= 8) g[y * 256 + x] = 0; } return photoToPixels(g, 256, 256); };
+assert.deepEqual(at(0, 0, 3), at(150, 120, 3), "position doesn't matter");
+assert.ok(at(10, 10, 7).reduce((a, b, i) => a + Math.abs(b - at(160, 150, 3)[i]), 0) / 64 < 1.5, "size barely matters");
+
 // CSP (default-src 'self') blocks style="" attributes: none in the page, none built in JS
 assert.ok(!/style="/.test(readFileSync("ui/index.html", "utf8")), "inline style attribute in index.html");
 for (const f of ["ui/app.js", "ui/pages.js"]) {

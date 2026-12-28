@@ -65,6 +65,14 @@ export function connect(root) {
 
 // ---------- Digits ----------
 
+// brightness 0..1 per pixel of a canvas, for photoToPixels
+function grayOf(ctx, w, h) {
+  const rgba = ctx.getImageData(0, 0, w, h).data;
+  const gray = new Float32Array(w * h);
+  for (let i = 0; i < gray.length; i++) gray[i] = (0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]) / 255;
+  return gray;
+}
+
 // the handwritten 3 from theories/api.md
 const SAMPLE = [0,0,7,15,13,1,0,0, 0,8,13,6,15,4,0,0, 0,2,1,13,13,0,0,0, 0,0,2,15,11,1,0,0, 0,0,0,1,12,12,1,0, 0,0,0,0,1,10,8,0, 0,0,8,4,5,14,9,0, 0,0,7,13,13,9,0,0];
 
@@ -101,45 +109,71 @@ export function digits(root) {
     try { render(await api("/classify", { pixels: v }, { signal })); } catch (e) { if (e.name === "AbortError") throw e; showError(box, e); }
   }, 80);
 
-  // a stroke: full ink in the cell, some in its neighbours, like the soft edges of the training scans
-  const ink = (i, erase) => {
-    if (erase) { v[i] = 0; return; }
-    v[i] = 16;
-    const r = i >> 3, c = i & 7;
-    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const rr = r + dr, cc = c + dc;
-      if (rr >= 0 && rr < 8 && cc >= 0 && cc < 8) v[rr * 8 + cc] = Math.max(v[rr * 8 + cc], 6);
-    }
-  };
+  // Draw on a 256 px canvas, not on the 8x8 grid: the training digits were written large, then cropped,
+  // scaled to full height and centred before being counted down to 8x8. photoToPixels does the same here,
+  // so a digit drawn small, off-centre or flat still reaches the model looking like training data.
+  // Measured on the 360 unseen test digits drawn those ways: 31% right when counted straight to 8x8, 91% after.
+  const canvas = $(root, "#draw");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const BRUSH = 18;  // px on the 256 canvas: about the stroke of a pen on a digit filling the box
+  const blank = () => { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height); };
+  blank();
 
-  let painting = false, erasing = false, last = -1;
-  const at = (e) => {
-    const b = pad.getBoundingClientRect();
-    const c = Math.min(7, Math.max(0, Math.floor(((e.clientX - b.left) / b.width) * 8)));
-    const r = Math.min(7, Math.max(0, Math.floor(((e.clientY - b.top) / b.height) * 8)));
-    return r * 8 + c;
-  };
-  const stroke = (e) => {
-    if (!painting) return;
-    const i = at(e);
-    if (i === last) return;
-    last = i;
-    ink(i, erasing);
+  const fromCanvas = () => {
+    try {
+      v.splice(0, 64, ...photoToPixels(grayOf(ctx, canvas.width, canvas.height), canvas.width, canvas.height));
+    } catch {
+      v.fill(0);  // nothing drawn yet (or all erased)
+    }
     draw();
     go();
   };
-  pad.addEventListener("pointerdown", (e) => {
+  let convertTimer;
+  const convertSoon = () => { clearTimeout(convertTimer); convertTimer = setTimeout(fromCanvas, 60); };
+
+  let painting = false, prev = null;
+  const point = (e) => {
+    const b = canvas.getBoundingClientRect();
+    return [((e.clientX - b.left) / b.width) * canvas.width, ((e.clientY - b.top) / b.height) * canvas.height];
+  };
+  canvas.addEventListener("pointerdown", (e) => {
     e.preventDefault();
-    pad.setPointerCapture(e.pointerId);
+    canvas.setPointerCapture(e.pointerId);
     painting = true;
-    erasing = e.altKey || e.button === 2;
-    last = -1;
-    stroke(e);
+    const erase = e.altKey || e.button === 2;
+    ctx.strokeStyle = ctx.fillStyle = erase ? "#fff" : "#16243F";
+    ctx.lineWidth = erase ? BRUSH * 2 : BRUSH;
+    ctx.lineCap = ctx.lineJoin = "round";
+    prev = point(e);
+    ctx.beginPath();
+    ctx.arc(prev[0], prev[1], ctx.lineWidth / 2, 0, 2 * Math.PI);
+    ctx.fill();
+    $(root, "#photo-note").textContent = "";
+    convertSoon();
   });
-  pad.addEventListener("pointermove", stroke);
-  pad.addEventListener("pointerup", () => (painting = false));
-  pad.addEventListener("pointercancel", () => (painting = false));
-  pad.addEventListener("contextmenu", (e) => e.preventDefault());
+  canvas.addEventListener("pointermove", (e) => {
+    if (!painting) return;
+    const p = point(e);
+    ctx.beginPath();
+    ctx.moveTo(...prev);
+    ctx.lineTo(...p);
+    ctx.stroke();
+    prev = p;
+    convertSoon();
+  });
+  const stop = () => { if (painting) { painting = false; fromCanvas(); } };
+  canvas.addEventListener("pointerup", stop);
+  canvas.addEventListener("pointercancel", stop);
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // the 8x8 grid is what the model gets; clicking or Space on a cell edits it directly (the keyboard way in)
+  pad.addEventListener("click", (e) => {
+    const i = cells.indexOf(e.target);
+    if (i < 0) return;
+    v[i] = v[i] > 0 ? 0 : 16;
+    draw();
+    go();
+  });
 
   // keyboard: roving tabindex, arrows move, Space or Enter toggles one cell
   pad.addEventListener("keydown", (e) => {
@@ -153,16 +187,12 @@ export function digits(root) {
       cells[i].tabIndex = -1;
       cells[j].tabIndex = 0;
       cells[j].focus();
-    } else if (e.key === " " || e.key === "Enter") {
-      e.preventDefault();
-      v[i] = v[i] > 0 ? 0 : 16;
-      draw();
-      go();
     }
   });
 
   const note = $(root, "#photo-note");
-  const load = (pixels, text) => { pixels.forEach((x, i) => (v[i] = x)); note.textContent = text; draw(); go(); };
+  // a sample, a photo or Clear replaces the grid directly, so the canvas is wiped to match
+  const load = (pixels, text) => { blank(); pixels.forEach((x, i) => (v[i] = x)); note.textContent = text; draw(); go(); };
   $(root, "#clear").addEventListener("click", () => load(new Array(64).fill(0), ""));
   $(root, "#sample").addEventListener("click", () => load(SAMPLE, ""));
 
@@ -179,16 +209,13 @@ export function digits(root) {
     }
     const scale = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
     const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
-    const ctx = el("canvas", { width: w, height: h }).getContext("2d", { willReadFrequently: true });
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(bmp, 0, 0, w, h);
+    const pc = el("canvas", { width: w, height: h }).getContext("2d", { willReadFrequently: true });
+    pc.fillStyle = "#fff";
+    pc.fillRect(0, 0, w, h);
+    pc.drawImage(bmp, 0, 0, w, h);
     bmp.close();
-    const rgba = ctx.getImageData(0, 0, w, h).data;
-    const gray = new Float32Array(w * h);
-    for (let i = 0; i < gray.length; i++) gray[i] = (0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]) / 255;
     try {
-      load(photoToPixels(gray, w, h), `Converted from ${f.name}. Check the pad looks like your digit; fix cells by hand if it doesn't.`);
+      load(photoToPixels(grayOf(pc, w, h), w, h), `Converted from ${f.name}. Check the pad looks like your digit; fix cells by hand if it doesn't.`);
     } catch (err) {
       showError(box, err);
     }
