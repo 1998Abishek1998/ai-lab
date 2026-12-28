@@ -1,7 +1,7 @@
 // One function per page. Each gets the <main> with its template already cloned in.
 // Model output always goes in as text (el(), textContent), never as HTML.
 import { api, checkServer, clearError, el, forgetKey, getKey, live, plot, setKey, showError, table, wireBatch } from "./app.js";
-import { decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, windowCap } from "./logic.js";
+import { MAX_VALUES, decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, windowCap } from "./logic.js";
 
 const $ = (root, sel) => root.querySelector(sel);
 const pct = (p) => `${(p * 100).toFixed(1)}%`;
@@ -250,11 +250,37 @@ export function anomaly(root) {
   const area = $(root, 'textarea[name="values"]');
   const win = $(root, 'input[name="window"]');
   const sync = outputs(root, { k: (x) => x.toFixed(1) });
+  const source = $(root, "#source");
+  const PLACEHOLDER = area.placeholder;
+
+  // Where the values come from. Typed or sample values live in the box and are parsed once per edit,
+  // not on every slider move. A file or a big paste stays in memory and the box shows a summary,
+  // because a textarea holding 1,000,000 numbers (about 20 MB) is slow to show and to edit.
+  let typed = null;     // parsed box contents, null when the box changed since
+  let held = null;      // {values, from} for a file or a big paste
+  let file = null;      // the last file, re-read when the column changes
+
+  const hold = (values, from) => {
+    held = { values, from };
+    area.value = "";
+    area.placeholder = `${values.length.toLocaleString()} values from ${from}. Type here to use your own instead.`;
+    source.textContent = `Using ${values.length.toLocaleString()} values from ${from}.`;
+  };
+  const release = () => {
+    held = null;
+    area.placeholder = PLACEHOLDER;
+    source.textContent = "";
+  };
 
   const go = live(async (signal) => {
     clearError(box, root);
-    let values;
-    try { values = parseValues(area.value); } catch (e) { return showError(box, e); }
+    let values = held?.values;
+    if (!values) {
+      try { values = typed ??= parseValues(area.value); } catch (e) { return showError(box, e); }
+    }
+    if (values.length > MAX_VALUES) {
+      return showError(box, { message: `The server takes up to 1,000,000 values; this series has ${values.length.toLocaleString()}. Use the most recent 1,000,000.` });
+    }
     if (values.length < 3) {
       $(root, "#summary").textContent = "Paste at least 3 values, or make sample data.";
       $(root, "#chart").replaceChildren();
@@ -288,21 +314,41 @@ export function anomaly(root) {
     }
   }, 250);
 
-  root.addEventListener("input", (e) => { if (e.target.type === "range" || e.target === area) go(); });
-  $(root, "#make").addEventListener("click", () => { area.value = sampleSeries().join(", "); go(); });
-  $(root, "#file").addEventListener("change", async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    const col = Number($(root, "#column").value);
-    const xs = parseColumn(await f.text(), col);  // skips a header row and blank cells
-    if (!xs.length) return showError(box, { message: `Column ${col} of that file has no numbers.` });
-    area.value = xs.join(", ");
-    e.target.value = "";
+  root.addEventListener("input", (e) => {
+    if (e.target === area) { typed = null; if (held) release(); file = null; }
+    if (e.target.type === "range" || e.target === area) go();
+  });
+
+  // a paste over 200 KB (about 10,000 values) skips the box and goes to memory
+  area.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (text.length < 200_000) return;
+    e.preventDefault();
+    try { hold(parseValues(text), "the pasted text"); } catch (err) { return showError(box, err); }
+    typed = null;
+    file = null;
     go();
   });
 
-  area.value = sampleSeries().join(", ");
-  go();
+  const readFile = async () => {
+    const col = Number($(root, "#column").value) || 1;
+    let xs;
+    try { xs = parseColumn(await file.text(), col); } catch (err) { return showError(box, err); }  // skips a header row and blank cells
+    if (!xs.length) return showError(box, { message: `Column ${col} of ${file.name} has no numbers.` });
+    hold(xs, `${file.name}, column ${col}`);
+    go();
+  };
+  $(root, "#file").addEventListener("change", (e) => {
+    if (!e.target.files[0]) return;
+    file = e.target.files[0];
+    e.target.value = "";   // the same file can be chosen again
+    readFile();
+  });
+  $(root, "#column").addEventListener("change", () => file && readFile());
+
+  const sample = () => { release(); file = null; typed = null; area.value = sampleSeries().join(", "); go(); };
+  $(root, "#make").addEventListener("click", sample);
+  sample();
 }
 
 // ---------- Glossary search ----------

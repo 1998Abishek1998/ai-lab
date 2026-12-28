@@ -2,10 +2,34 @@
 // Run: node tests/test_ui.mjs   (prints ok)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
+import { MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
 
 const throws = (fn, part) => assert.throws(fn, (e) => e.message.includes(part), part);
 const row = (x) => Array(64).fill(x).join(",");
+
+// CSV: quoted fields, "" inside quotes, new lines inside quotes, CRLF, BOM, blank lines
+assert.deepEqual(parseCsv('a,b\n1,2\n'), [["a", "b"], ["1", "2"]]);
+assert.deepEqual(parseCsv('name,score\n"Smith, Jo",3\n"say ""hi""",4'), [["name", "score"], ["Smith, Jo", "3"], ['say "hi"', "4"]]);
+assert.deepEqual(parseCsv('note,x\r\n"line one\nline two",5\r\n\r\n,6'), [["note", "x"], ["line one\nline two", "5"], ["", "6"]]);
+assert.deepEqual(parseCsv('\uFEFFdistance_km,traffic'), [["distance_km", "traffic"]]);   // Excel's BOM is not part of the name
+assert.deepEqual(parseCsv('" padded " , "x" ,y'), [[" padded ", "x", "y"]]);            // quoted spaces kept, outside ones dropped
+assert.deepEqual(parseCsv('a\n\n  \nb'), [["a"], ["b"]]);
+assert.deepEqual(parseCsv('a,"b"\n"",c'), [["a", "b"], ["", "c"]]);                      // "" alone is an empty cell
+throws(() => parseCsv('a,"never closed\n1,2'), "closing quote is missing");
+
+// text columns with commas no longer shift the numbers
+assert.deepEqual(parseTrips('city,distance_km,traffic,hour\n"Kathmandu, Thamel",5,0,3'), [{ distance_km: 5, traffic: 0, hour: 3 }]);
+assert.deepEqual(parseColumn('ts,"label, long",value\n1,"spike, big",180\n2,ok,100', 3), [180, 100]);
+
+// a 1,000,000-row export: fast path, quick
+const big = "value\n" + Array.from({ length: MAX_VALUES }, (_, i) => i % 100).join("\n");
+let t0 = Date.now();
+assert.equal(parseColumn(big, 1).length, MAX_VALUES);
+assert.ok(Date.now() - t0 < 3000, `1M-row column took ${Date.now() - t0} ms`);
+const bigQuoted = 'value\n' + Array.from({ length: 200_000 }, (_, i) => `"${i}"`).join("\n");
+t0 = Date.now();
+assert.equal(parseColumn(bigQuoted, 1).length, 200_000);
+assert.ok(Date.now() - t0 < 3000, `200k quoted rows took ${Date.now() - t0} ms`);
 
 // blanks are not zeros: Number("") is 0, num("") must not be
 assert.ok(Number.isNaN(num("")) && Number.isNaN(num("  ")) && Number.isNaN(num(undefined)));

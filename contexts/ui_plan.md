@@ -9,7 +9,7 @@ Served by the API itself at `/ui`. No build step, no framework, no npm.
 |---|---|---|
 | Steps | 10 of 11 | Step 10: check in a real browser |
 | Done-when checks | 3 of 4 | 360 px, keyboard-only and reduced-motion check in a browser |
-| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 3 open items done (JS check, chart resize, spike-safe line) | 9 open: 1 owed check, 3 known limits, 5 features |
+| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 5 open items done (JS check, chart resize, spike-safe line, big anomaly input, quoted CSV) | 7 open: 1 owed check, 1 known limit, 5 features |
 
 Run it: start the API, open http://127.0.0.1:8000/ui/, paste the key on Connect.
 
@@ -84,7 +84,7 @@ input event -> debounce -> abort previous request -> api(path, body) -> render r
 | Inline styles | CSP blocks `style=""` attributes too, so bar widths are set through CSSOM (`node.style.setProperty`), which CSP allows |
 | No XSS from model output | Every model string (generated text, glossary entries) goes in with `textContent`, never `innerHTML` |
 | Nothing from other origins | `Content-Security-Policy: default-src 'self'` on `/ui`: no inline script, no CDN |
-| Uploads stay local | Files are read in the browser (`file.text()`), validated, and only the numbers are posted |
+| Uploads stay local | Files are read in the browser (`file.text()`), validated, and only the numbers are posted. Text columns are parsed but never sent |
 
 ### Errors
 
@@ -219,8 +219,8 @@ Known limits, fix when they bite:
 
 3. [x] Charts redraw when their width changes (window resize, phone rotation): one `ResizeObserver` in `plot()` keeps each chart's last data and redraws only if the width changed.
 4. [x] Anomaly line keeps the min and max of each of 1,000 buckets (`decimate()` in `logic.js`), so a single-point spike shows even in 1,000,000 values. Also fixed: the y range used `Math.min(...)` over every flagged point, which throws `RangeError` past about 100k of them; it's one loop now (`extent()`). New limit: at most 5,000 flagged dots on the chart (the count and table have all of them), so a low `k` on a huge series can't make a million SVG nodes.
-5. [ ] A million values in the anomaly textarea is slow to paste and parse. Fix: keep an uploaded file's values in memory and show only a summary in the box.
-6. [ ] CSV parser has no quoted fields. Fine for numbers. Fix if a file with text columns needs to work.
+5. [x] A loaded file, or a paste over 200 KB (about 10,000 values), stays in memory; the box shows a one-line summary ("1,000,000 values from latency.csv, column 2"). Typing in the box goes back to typed values. Typed values are parsed once per edit, not on every slider move. Changing the column re-reads the same file. Over 1,000,000 values is refused before posting, with the count.
+6. [x] `parseCsv()` follows RFC 4180: quoted fields with commas, `""` for a quote, new lines inside quotes, CRLF, and Excel's BOM (which broke the `distance_km` header name). A missing closing quote is an error. Files without quotes take a plain-split fast path, so a 1,000,000-row column stays quick.
 7. [ ] 422 messages are listed in the panel, not under each field. Fine for these short forms. Move them under the field if forms grow.
 
 Features, build when asked:
