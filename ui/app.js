@@ -1,6 +1,7 @@
 // Shell: router, the one fetch wrapper, errors, live updates, charts, CSV.
 // Pages live in pages.js. Plan and reasons: contexts/ui_plan.md
 import * as pages from "./pages.js";
+import { ticks } from "./logic.js";
 
 const KEY = "ai-lab-key";  // sessionStorage: gone when the tab closes, never in a URL
 export const getKey = () => sessionStorage.getItem(KEY);
@@ -165,15 +166,6 @@ function s(tag, attrs = {}) {
   return n;
 }
 
-export function ticks(lo, hi, count = 5) {
-  const raw = (hi - lo) / count || 1;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw);
-  const out = [];
-  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) out.push(+t.toFixed(10));
-  return out;
-}
-
 // plot(svg, {line: [[x, y], ...], dots: [[x, y], ...], marker: [x, y], x: [lo, hi], y: [lo, hi], xTicks, xFmt, yFmt})
 export function plot(svg, { line = [], dots = [], marker, x, y, xTicks, xFmt = String, yFmt = String, quiet = false }) {
   const W = svg.clientWidth || 600, H = svg.clientHeight || 260;
@@ -205,11 +197,6 @@ export function plot(svg, { line = [], dots = [], marker, x, y, xTicks, xFmt = S
 }
 
 // ---------- files and tables ----------
-
-// numbers-only CSV: no quoted fields, which is all the batch endpoints take
-export function parseCsv(text) {
-  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(",").map((c) => c.trim()));
-}
 
 export function download(name, rows) {
   const url = URL.createObjectURL(new Blob([rows.map((r) => r.join(",")).join("\n") + "\n"], { type: "text/csv" }));

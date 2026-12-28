@@ -1,6 +1,7 @@
 // One function per page. Each gets the <main> with its template already cloned in.
 // Model output always goes in as text (el(), textContent), never as HTML.
-import { api, checkServer, clearError, el, forgetKey, getKey, live, parseCsv, plot, setKey, showError, table, wireBatch } from "./app.js";
+import { api, checkServer, clearError, el, forgetKey, getKey, live, plot, setKey, showError, table, wireBatch } from "./app.js";
+import { inlineRuns, parseColumn, parseImages, parseTrips, parseValues, windowCap } from "./logic.js";
 
 const $ = (root, sel) => root.querySelector(sel);
 const pct = (p) => `${(p * 100).toFixed(1)}%`;
@@ -168,24 +169,7 @@ export function digits(root) {
 
   wireBatch($(root, "#batch-digits"), {
     name: "digits_results.csv",
-    parse: (text) => {
-      const t = text.trim();
-      let images;
-      if (t.startsWith("{") || t.startsWith("[")) {
-        const j = JSON.parse(t);
-        images = Array.isArray(j) ? j : j.images;
-      } else {
-        images = parseCsv(t).map((r) => r.map(Number)).filter((r, n) => n > 0 || r.every(Number.isFinite));  // skip a header row
-      }
-      if (!Array.isArray(images) || !images.length) throw new Error("No images found in the file.");
-      if (images.length > 1000) throw new Error(`The file has ${images.length.toLocaleString()} images. Up to 1,000 per run: split it.`);
-      images.forEach((img, n) => {
-        if (!Array.isArray(img) || img.length !== 64 || !img.every((x) => typeof x === "number" && x >= 0 && x <= 16)) {
-          throw new Error(`Row ${n + 1} needs exactly 64 numbers from 0 to 16.`);
-        }
-      });
-      return images;
-    },
+    parse: parseImages,
     run: async (images) => {
       const { results } = await api("/classify/batch", { images });
       return {
@@ -238,18 +222,7 @@ export function delivery(root) {
 
   wireBatch($(root, "#batch-delivery"), {
     name: "delivery_results.csv",
-    parse: (text) => {
-      const [head, ...rows] = parseCsv(text);
-      const cols = ["distance_km", "traffic", "hour"].map((c) => head?.indexOf(c));
-      if (!head || cols.some((c) => c < 0)) throw new Error("The first row must name the columns: distance_km,traffic,hour.");
-      if (!rows.length) throw new Error("No trips found under the header row.");
-      if (rows.length > 1000) throw new Error(`The file has ${rows.length.toLocaleString()} trips. Up to 1,000 per run: split it.`);
-      return rows.map((r, n) => {
-        const [distance_km, traffic, hour] = cols.map((c) => Number(r[c]));
-        if (![distance_km, traffic, hour].every((x) => r.length && Number.isFinite(x))) throw new Error(`Row ${n + 2} has a value that isn't a number.`);
-        return { distance_km, traffic, hour };
-      });
-    },
+    parse: parseTrips,
     run: async (deliveries) => {
       const { minutes } = await api("/delivery/batch", { deliveries });
       return {
@@ -278,18 +251,10 @@ export function anomaly(root) {
   const win = $(root, 'input[name="window"]');
   const sync = outputs(root, { k: (x) => x.toFixed(1) });
 
-  const parse = () => {
-    const tokens = area.value.split(/[\s,;]+/).filter(Boolean);
-    const xs = tokens.map(Number);
-    const bad = xs.findIndex((x) => !Number.isFinite(x));
-    if (bad >= 0) throw new Error(`Value ${bad + 1} isn't a number.`);
-    return xs;
-  };
-
   const go = live(async (signal) => {
     clearError(box, root);
     let values;
-    try { values = parse(); } catch (e) { return showError(box, e); }
+    try { values = parseValues(area.value); } catch (e) { return showError(box, e); }
     if (values.length < 3) {
       $(root, "#summary").textContent = "Paste at least 3 values, or make sample data.";
       $(root, "#chart").replaceChildren();
@@ -297,7 +262,7 @@ export function anomaly(root) {
       return;
     }
     // the window has to be smaller than the series: cap the slider to fit
-    win.max = Math.min(500, values.length - 1);
+    win.max = windowCap(values.length);
     if (Number(win.value) > Number(win.max)) win.value = win.max;
     sync();
     let r;
@@ -330,9 +295,9 @@ export function anomaly(root) {
   $(root, "#file").addEventListener("change", async (e) => {
     const f = e.target.files[0];
     if (!f) return;
-    const col = Math.max(1, Number($(root, "#column").value) || 1) - 1;
-    const xs = parseCsv(await f.text()).map((r) => Number(r[col])).filter(Number.isFinite);  // drops a header row and blanks
-    if (!xs.length) return showError(box, { message: `Column ${col + 1} of that file has no numbers.` });
+    const col = Number($(root, "#column").value);
+    const xs = parseColumn(await f.text(), col);  // skips a header row and blank cells
+    if (!xs.length) return showError(box, { message: `Column ${col} of that file has no numbers.` });
     area.value = xs.join(", ");
     e.target.value = "";
     go();
@@ -346,10 +311,7 @@ export function anomaly(root) {
 
 // enough markdown for glossary entries: paragraphs, "- " lists, **bold**, `code`. Built as nodes, not HTML
 function inline(text) {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map((part) =>
-    part.startsWith("**") && part.endsWith("**") ? el("strong", {}, part.slice(2, -2))
-      : part.startsWith("`") && part.endsWith("`") ? el("code", {}, part.slice(1, -1))
-      : part);
+  return inlineRuns(text).map(([kind, t]) => (kind === "text" ? t : el(kind, {}, t)));
 }
 
 function markdown(text) {
@@ -468,7 +430,7 @@ export function generate(root) {
       last = body;
       again.disabled = false;
       $(root, "#out").replaceChildren(el("span", {}, r.prompt), el("span", { class: "new" }, r.text));
-      form.seed.placeholder = `last seed ${body.seed}`;
+      $(root, "#seed-used").textContent = `Seed ${body.seed}. Put it in the seed box to get this text again later.`;
     } catch (e) {
       showError(box, e, root);
     } finally {

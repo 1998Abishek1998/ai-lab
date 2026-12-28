@@ -69,7 +69,7 @@ print("no key / wrong key: 401")
 r = client.get("/ui/")
 assert r.status_code == 200 and "<title>ai-lab</title>" in r.text
 assert "default-src 'self'" in r.headers["Content-Security-Policy"]
-for f in ["app.js", "pages.js", "app.css", "fonts/instrument-sans.woff2"]:
+for f in ["app.js", "pages.js", "logic.js", "app.css", "fonts/instrument-sans.woff2"]:
     assert client.get(f"/ui/{f}").status_code == 200, f
 assert client.get("/uix").status_code == 401           # only /ui and /ui/..., not every path starting "ui"
 assert client.get("/ui/../version").status_code == 401  # no way round the key through the static mount
