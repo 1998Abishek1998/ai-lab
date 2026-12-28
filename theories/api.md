@@ -231,6 +231,8 @@ Drops are flagged as well as spikes: the rule uses `|z|`.
 
 The input must look like the training images: one digit, roughly centred, ink is the high value. A photo has to be converted first (grayscale, invert so ink is high, crop, shrink to 8×8, scale to 0..16). The server divides by 16 itself, same as training.
 
+The browser UI does this conversion ("Use a photo" on the Digits page, `photoToPixels()` in `ui/logic.js`), the way the training scans were made: a 32×32 black-and-white crop, then ink pixels per 4×4 block. On the 360 test digits turned into blurred, rotated photos it scores 92% (98.3% on the clean scans). On printed font digits about 62%: the model learned handwriting.
+
 ### Response
 
 | Field | Type | Meaning |

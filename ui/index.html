@@ -57,8 +57,10 @@
       <div class="row">
         <button type="button" class="quiet" id="clear">Clear</button>
         <button type="button" class="quiet" id="sample">Load a sample 3</button>
+        <label class="quiet file-btn">Use a photo<input type="file" accept="image/*" id="photo"></label>
       </div>
-      <p class="note">Drag to ink. Alt-drag or right-click to erase. Keyboard: arrows move, Space toggles ink.</p>
+      <p class="note" id="photo-note" aria-live="polite"></p>
+      <p class="note">Drag to ink. Alt-drag or right-click to erase. Keyboard: arrows move, Space toggles ink. A photo works best as one digit, dark on light paper, filling most of the frame.</p>
     </div>
     <div class="answer" aria-live="polite">
       <p class="verdict"><span class="big" id="digit">–</span><span id="conf">Draw a digit to see what the model thinks it is.</span></p>
