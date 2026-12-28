@@ -9,7 +9,7 @@ Served by the API itself at `/ui`. No build step, no framework, no npm.
 |---|---|---|
 | Steps | 10 of 11 | Step 10: check in a real browser |
 | Done-when checks | 3 of 4 | 360 px, keyboard-only and reduced-motion check in a browser |
-| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 6 open items done (JS check, chart resize, spike-safe line, big anomaly input, quoted CSV, photo digits); drawn-digit bug fixed | 7 open: 1 owed check, 1 known limit, 4 features, 1 model retrain |
+| Enhancements (see [the list at the end](#enhancements)) | 6 built beyond the plan, all 6 reviewed and tested; 7 open items done (JS check, chart resize, spike-safe line, big anomaly input, quoted CSV, photo digits, model retrain); drawn-digit bugs and drawing lag fixed | 6 open: 1 owed check, 1 known limit, 4 features |
 
 Run it: start the API, open http://127.0.0.1:8000/ui/, paste the key on Connect.
 
@@ -154,7 +154,7 @@ Scale 1.25 from 16 px: 13, 16, 20, 25, 31. Page titles at 31 px, weight 600, tig
 
 ### The one bold element
 
-Live answers. No Submit button on the live pages: drag a slider or draw a stroke and the plot redraws. Each new answer animates once (bars grow, the curve draws in, 200 ms). That is the only motion, and it's off under `prefers-reduced-motion`.
+Live answers. No Submit button on the live pages: drag a slider or draw a stroke and the plot redraws. Each new answer animates once (bars grow in 120 ms, the curve draws in 200 ms). That is the only motion, and it's off under `prefers-reduced-motion`.
 
 ### Checked against the defaults
 
@@ -172,7 +172,7 @@ Live answers. No Submit button on the live pages: drag a slider or draw a stroke
 - Errors say what happened and what to do, no apology.
 - Empty states invite action: "Draw a digit to see what the model thinks it is."
 
-## Bug: drawn digits read wrong (fixed in the UI, model limit remains)
+## Bug: drawn digits read wrong (fixed)
 
 Reported 2026-12-28: a 0 drawn as a flat oval across the top of the 8×8 pad came back as 7, 98.1% sure.
 
@@ -191,7 +191,34 @@ Measured with the running model on the 360 unseen test digits, drawn the ways pe
 
 Drawn with the UI's 18 px brush, at three sizes and any position: 84%. A tall 0 reads as 0 at any size, place or brush width (96 to 100%).
 
-Still wrong: a round or flat 0 reads as 3 (unsure about half the time). The model learned 0 as a tall oval from 1,437 digits. Squeezing harder (0.6) fixes these but alters digits that already look right, so it isn't done. The fix belongs in the model: retrain `apps/classify.py` on shifted, stretched, thickened copies of the training digits (augmentation). Open item below.
+Then still wrong: a round or flat 0 read as 3, and (second report) an open-looped 6 read as 3, 89% sure. Tuning the preparation further did nothing (every setting 82 to 84% on brush-drawn digits): the model had learned each digit one tidy way from 1,437 scans. Squeezing harder (0.6) fixed the 0s but altered digits that already look right, so it wasn't done.
+
+Fixed in the model: `apps/classify.py` now trains on the originals plus 9 varied copies of each (rotated, stretched, slanted, thicker or thinner), each prepared exactly as the UI prepares a drawing. `64 → 64 → 10`, 3,000 steps. With the running model:
+
+| Test (unseen digits) | First model | Retrained |
+|---|---|---|
+| Clean scans | 98.3% | 98.3% |
+| Drawn small, off-centre, flat | 91% | 97% |
+| Drawn with the UI's 18 px brush | 84% | 89% |
+| Blurred, rotated photos | 92% | 97% |
+| Font digits | 66% | 85% |
+| Round and flat 0s (12) | 50% | 100% |
+| First report (flat 0) | 3 or 5 | 0, 95 to 98% |
+| Second report (open 6) | 3, 70% | 6, 100% |
+
+`apps/classify.py` asserts 97%+ on clean scans and 90%+ on varied copies of the unseen digits before it saves.
+
+### Third report: 8 read as 9, a square 0 as 3, a 4 as 9
+
+Not the code: the browser was talking to a server still running the first model. That server ran with `--reload`, restarted at 18:23:24 when `apps/classify.py` was saved, and loaded the weights on disk then. The retrained weights were saved 51 s later, and `--reload` only watches `.py` files, so it kept the old ones. The same three drawings, rebuilt from the screenshots: first model 8 (47%), 3, 9, exactly as reported; retrained model 8 (99%), 0 (80%), 4 (82%).
+
+Fixed: the dev command is now `uvicorn api.main:app --reload --reload-include '*.npz'`, which restarts when weights change (checked: touching `classify_weights.npz` reloads). To tell which model a server runs, compare `classify_weights.npz` on the Connect page with the `/version` of another server; the retrained one is `1d28939fa10f`.
+
+Also tried: thickening strokes to the training width (training strokes average 6.6 of 32 cells, the 18 px brush on a full-height digit is 2.5). With the retrained model it changed brush-drawn accuracy by 5 of 1,080 and photos by -3 of 360, so it was taken out again.
+
+### Lag (second report)
+
+The drawing answered about 350 ms after the pen stopped, and not at all while drawing: every move restarted a 60 ms wait, then another 80 ms wait before asking the model, then a 200 ms bar animation. The conversion itself takes about 5 ms. Now: convert at most every 100 ms while drawing and at once when the pen lifts, ask the model straight away (an older request is aborted), skip the request when the 8×8 image didn't change, bars animate in 120 ms, and strokes use every pointer sample (`getCoalescedEvents`) so fast lines stay smooth.
 
 ## Accessibility
 
@@ -247,9 +274,9 @@ Known limits, fix when they bite:
 Features, build when asked:
 
 8. [x] Photo to 8×8 for Digits: "Use a photo" on the Digits page. The browser decodes it (`createImageBitmap`, since a `blob:` image URL would break the CSP), shrinks it to 256 px on a canvas and turns it grayscale. `photoToPixels()` in `logic.js` then rebuilds the image the way the training scans were made (UCI optdigits): background from the border (so dark-on-light and light-on-dark both work), ink mask, square crop around the ink, 32×32 on/off cells, thin pen strokes thickened until 250 of 1,024 cells are on (training digits average ~310), then ink cells per 4×4 block, 0..16. The result goes on the pad, so it can be checked and fixed by hand.
-   Measured with the running model: the 360 unseen test digits, turned into blurred, rotated, noisy photos, 92% right (98.3% on the clean scans). Digits typed in 8 system fonts: 66% (62% before the wide-digit squeeze), because printed digits aren't the handwriting the model learned. `unsure` caught most of the misses. Ceiling: one global background level, so a shadow across the photo reads as ink (`ponytail:` note: adaptive threshold if that bites).
+   Measured with the running model: the 360 unseen test digits, turned into blurred, rotated, noisy photos, 92% right (98.3% on the clean scans); 97% after the retrain. Digits typed in 8 system fonts: 66% (62% before the wide-digit squeeze); 85% after the retrain. `unsure` caught most of the misses. Ceiling: one global background level, so a shadow across the photo reads as ink (`ponytail:` note: adaptive threshold if that bites).
 9. [ ] Shareable links: put the question, user id or slider values in the hash (`#/search?q=...`), so a result can be sent to someone.
 10. [ ] Saved history: keep recent runs in `localStorage`, to compare runs.
 11. [ ] Dark mode: one `prefers-color-scheme` block that swaps the six colour tokens.
 12. [ ] Login and accounts: not needed while the API key is the login.
-13. [ ] Retrain the digit model with augmentation (random shift, scale, aspect, stroke width) so round and flat 0s and other unusual shapes read right. Changes the served weights, `/version` hash and the 98.3% figure in the docs. See the bug section above.
+13. [x] Retrained the digit model on varied copies of the training digits. Round and flat 0s and open 6s read right; clean accuracy unchanged at 98.3%. New `/version` hash for `classify_weights.npz`. See the bug section above.

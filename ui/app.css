@@ -168,7 +168,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .bars li { display: grid; grid-template-columns: 1.5em minmax(0, 1fr) 4.5em; align-items: center; gap: var(--u); font-size: var(--t-sm); color: var(--graphite); }
 .bars .track { height: 14px; background: var(--grid-faint); }
-.bars .fill { display: block; height: 100%; width: 0; background: var(--grid); transition: width 200ms ease-out; }
+.bars .fill { display: block; height: 100%; width: 0; background: var(--grid); transition: width 120ms ease-out; }
 .bars li.top { color: var(--ink); font-weight: 600; }
 .bars li.top .fill { background: var(--plot); }
 .bars .val { text-align: right; }
