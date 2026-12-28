@@ -1,7 +1,7 @@
 // One function per page. Each gets the <main> with its template already cloned in.
 // Model output always goes in as text (el(), textContent), never as HTML.
 import { api, checkServer, clearError, el, forgetKey, getKey, live, plot, setKey, showError, table, wireBatch } from "./app.js";
-import { inlineRuns, parseColumn, parseImages, parseTrips, parseValues, windowCap } from "./logic.js";
+import { decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, windowCap } from "./logic.js";
 
 const $ = (root, sel) => root.querySelector(sel);
 const pct = (p) => `${(p * 100).toFixed(1)}%`;
@@ -272,14 +272,12 @@ export function anomaly(root) {
       if (e.name === "AbortError") throw e;
       return showError(box, e, root);
     }
-    // ponytail: stride-sample the line past 2,000 points; flagged points are always drawn. Min/max per bucket if spikes hide
-    const step = Math.ceil(values.length / 2000);
-    const line = [];
-    for (let i = 0; i < values.length; i += step) line.push([i, values[i]]);
-    const lo = Math.min(...line.map((p) => p[1]), ...r.anomalies.map((a) => a.value));
-    const hi = Math.max(...line.map((p) => p[1]), ...r.anomalies.map((a) => a.value));
+    // at most 2,000 line points (min and max per bucket, so no spike is lost); flagged points are in values, so extent covers them
+    const [lo, hi] = extent(values);
     const padY = (hi - lo) * 0.08 || 1;
-    plot($(root, "#chart"), { line, quiet: true, dots: r.anomalies.map((a) => [a.index, a.value]), x: [0, values.length - 1], y: [lo - padY, hi + padY] });
+    // ponytail: dots capped at 5,000 so a low k on a huge series doesn't make 1M SVG nodes; the table and count have them all
+    const dots = r.anomalies.slice(0, 5000).map((a) => [a.index, a.value]);
+    plot($(root, "#chart"), { line: decimate(values), quiet: true, dots, x: [0, values.length - 1], y: [lo - padY, hi + padY] });
     $(root, "#summary").textContent = r.count
       ? `${r.count.toLocaleString()} of ${values.length.toLocaleString()} points flagged. The first ${win.value} have no history and are never flagged.`
       : `No points flagged out of ${values.length.toLocaleString()}. Lower k to flag more.`;

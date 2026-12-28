@@ -74,6 +74,32 @@ export function windowCap(n) {
   return Math.max(2, Math.min(500, n - 1));
 }
 
+// Points for a line chart of a long series: the min and the max of each bucket, in index order,
+// so a one-point spike survives (stride sampling would skip it). Short series come back whole.
+export function decimate(values, buckets = 1000) {
+  const n = values.length;
+  if (n <= 2 * buckets) return values.map((v, i) => [i, v]);
+  const out = [];
+  for (let b = 0; b < buckets; b++) {
+    const start = Math.floor((b * n) / buckets), end = Math.floor(((b + 1) * n) / buckets);
+    let lo = start, hi = start;
+    for (let i = start + 1; i < end; i++) {
+      if (values[i] < values[lo]) lo = i;
+      if (values[i] > values[hi]) hi = i;
+    }
+    if (lo === hi) out.push([lo, values[lo]]);
+    else for (const i of lo < hi ? [lo, hi] : [hi, lo]) out.push([i, values[i]]);
+  }
+  return out;
+}
+
+// min and max with a loop: Math.min(...xs) throws RangeError past ~100k arguments
+export function extent(values) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  return [lo, hi];
+}
+
 // round tick values between lo and hi: steps of 1, 2 or 5 times a power of ten
 export function ticks(lo, hi, count = 5) {
   const raw = (hi - lo) / count || 1;

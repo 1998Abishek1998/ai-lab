@@ -167,8 +167,21 @@ function s(tag, attrs = {}) {
 }
 
 // plot(svg, {line: [[x, y], ...], dots: [[x, y], ...], marker: [x, y], x: [lo, hi], y: [lo, hi], xTicks, xFmt, yFmt})
-export function plot(svg, { line = [], dots = [], marker, x, y, xTicks, xFmt = String, yFmt = String, quiet = false }) {
+// Redraw a chart when its width changes (window resize, mobile rotation), with the data it last drew.
+const drawn = new WeakMap();  // svg -> {args, width}
+const resized = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    if (!target.isConnected) { resized.unobserve(target); continue; }  // page left: let the old chart go
+    const last = drawn.get(target);
+    if (last && target.clientWidth !== last.width) plot(target, last.args);
+  }
+});
+
+export function plot(svg, args) {
+  const { line = [], dots = [], marker, x, y, xTicks, xFmt = String, yFmt = String, quiet = false } = args;
   const W = svg.clientWidth || 600, H = svg.clientHeight || 260;
+  if (!drawn.has(svg)) resized.observe(svg);
+  drawn.set(svg, { args, width: svg.clientWidth });
   const L = 44, R = 8, T = 8, B = 24;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const sx = (v) => L + ((v - x[0]) / (x[1] - x[0] || 1)) * (W - L - R);
