@@ -1,17 +1,19 @@
-"""API key check (before the body is read), body size cap, and a 422 handler that never echoes input."""
+"""API key or UI session check (before the body is read), body size cap, and a 422 handler that never echoes input."""
 import secrets
 
 from fastapi import Depends, HTTPException, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.security import APIKeyHeader
+from fastapi.security import APIKeyHeader, HTTPBearer
 
-from api.core.config import API_KEYS, MAX_BODY
+from api.core.config import API_KEYS, MAX_BODY, UI_PASSWORD_HASH
+from api.core.password import token_ok
 
 key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+bearer = HTTPBearer(auto_error=False, description="Session token from POST /login")
 
 
-UNAUTHORISED = {"detail": "missing or wrong X-API-Key"}
+UNAUTHORISED = {"detail": "missing or wrong X-API-Key or session"}
 CHALLENGE = {"WWW-Authenticate": "APIKey"}
 
 
@@ -29,8 +31,18 @@ def client_for(key: str | None) -> str | None:
     return found
 
 
-def require_key(key: str | None = Security(key_header)):
-    if client_for(key) is None:
+def caller(key: str | None, authorization: str | None) -> str | None:
+    """Client name for an API key, "ui" for a valid session token from /login, else None."""
+    if (name := client_for(key)) is not None:
+        return name
+    scheme, _, token = (authorization or "").partition(" ")
+    if UI_PASSWORD_HASH and scheme.lower() == "bearer" and token_ok(token.strip(), UI_PASSWORD_HASH):
+        return "ui"
+    return None
+
+
+def require_key(request: Request, key: str | None = Security(key_header), _=Security(bearer)):
+    if caller(key, request.headers.get("authorization")) is None:
         raise HTTPException(401, UNAUTHORISED["detail"], headers=CHALLENGE)
 
 
@@ -41,6 +53,8 @@ secured = [Depends(require_key)]
 
 # no key needed: health checks and the docs pages (they hold no data)
 OPEN_PATHS = {"/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+if UI_PASSWORD_HASH:
+    OPEN_PATHS.add("/login")  # unset: /login isn't served, and asking for it without a key is a plain 401
 
 # the browser UI (ui/): static files only, no data. Its API calls still send the key
 UI_CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -59,7 +73,7 @@ async def guard(request: Request, call_next):
         response.headers["Content-Security-Policy"] = UI_CSP
         return response
     if request.url.path not in OPEN_PATHS:
-        request.state.client = client_for(request.headers.get("x-api-key"))
+        request.state.client = caller(request.headers.get("x-api-key"), request.headers.get("authorization"))
         if request.state.client is None:
             return JSONResponse(UNAUTHORISED, status_code=401, headers=CHALLENGE)
     # ponytail: trusts Content-Length; a chunked body without one gets through.

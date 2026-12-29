@@ -284,17 +284,17 @@ Features, build when asked:
 
 ## Plan: password login (item 12)
 
-Not built yet. One password, its hash in the env; no accounts, no database, no reset, no server-side sessions.
+Server side (steps 1 to 4) built; nginx, UI and docs (5 to 8) not yet. One password, its hash in the env; no accounts, no database, no reset, no server-side sessions.
 
 A hash can't be decrypted. At login the server hashes the typed password again with the salt stored in the hash and checks the two match. To change the password, make a new hash and replace the env line.
 
-1. **Make a hash**: `python3 -m api.core.password` asks for the password twice (`getpass`, not shown) and prints one line, `scrypt$16384$8$1$<salt>$<hash>`. Put it in `.env` as `UI_PASSWORD_HASH=...`. `hashlib.scrypt` is stdlib (no new dependency) and slow on purpose, so offline guessing is expensive.
-2. **Config** (`api/core/config.py`): `UI_PASSWORD_HASH` is optional. Unset: no login, the UI uses the API key as now. Set but malformed: the server doesn't start (fail closed, like a short key).
-3. **`POST /login {password}`** (open path): scrypt the password, `secrets.compare_digest` against the hash. Wrong: 401. Right: a session token, expiry plus HMAC signature, 12 hours. Stateless, so it works across workers and the separate search container. The HMAC secret is derived from `UI_PASSWORD_HASH`, so changing the password also logs every session out.
-4. **`guard`** (`api/core/security.py`): accepts `X-API-Key` as now, or `Authorization: Bearer <token>`. Expired or altered token: 401. Logged as client `ui`.
-5. **nginx**: a tighter limit on `/login` only, about 5 a minute per IP, against guessing.
-6. **UI, Connect page**: a password field is the main way in; the API key field moves under "Use an API key instead". The token goes in `sessionStorage` like the key, so it's gone when the tab closes. An expired token sends the user back to Connect with "Session ended, log in again". A "Log out" button.
-7. **Tests** (`tests/test_api.py`): right password gets a token, wrong gets 401, the token opens the model routes, an expired or altered token gets 401, no hash set means `/login` is 404 and the key still works, the hash tool's output verifies its own password.
-8. **Docs**: `UI_PASSWORD_HASH` passed through in `docker-compose.yml`, a short README section, item 12 ticked.
+1. [x] **Make a hash**: `python3 -m api.core.password` asks for the password twice (`getpass`, not shown; 12 characters or more) and prints one line, `scrypt:16384:8:1:<salt>:<hash>`. `:` not `$` between the parts: docker compose and shells expand `$` inside `.env` values. Put it in `.env` as `UI_PASSWORD_HASH=...`. `hashlib.scrypt` is stdlib (no new dependency) and slow on purpose, so offline guessing is expensive.
+2. [x] **Config** (`api/core/config.py`): `UI_PASSWORD_HASH` is optional. Unset: no login, the UI uses the API key as now. Set but malformed: the server doesn't start (fail closed, like a short key).
+3. [x] **`POST /login {password}`** (open path only when the hash is set; otherwise not served). Password 1 to 200 characters, else 422. scrypt the password, `secrets.compare_digest` against the hash. Wrong: 401. Right: a session token, expiry plus HMAC signature, 12 hours. Stateless, so it works across workers and the separate search container. The HMAC secret is derived from `UI_PASSWORD_HASH`, so changing the password also logs every session out.
+4. [x] **`guard`** (and `require_key`, so `/docs` shows a Bearer option too) (`api/core/security.py`): accepts `X-API-Key` as now, or `Authorization: Bearer <token>`. Expired or altered token: 401. Logged as client `ui`.
+5. [ ] **nginx**: a tighter limit on `/login` only, about 5 a minute per IP, against guessing.
+6. [ ] **UI, Connect page**: a password field is the main way in; the API key field moves under "Use an API key instead". The token goes in `sessionStorage` like the key, so it's gone when the tab closes. An expired token sends the user back to Connect with "Session ended, log in again". A "Log out" button.
+7. [x] **Tests** (`tests/test_api.py`), server side done: right password gets a token, wrong gets 401, the token opens the model routes, an expired or altered token gets 401, no hash set means `/login` is 404 and the key still works, the hash tool's output verifies its own password.
+8. [ ] **Docs**: `UI_PASSWORD_HASH` passed through in `docker-compose.yml`, a short README section, item 12 ticked.
 
 Defaults to confirm before building: the key stays as a fallback on the Connect page (or password only in the UI, key only for scripts and `/docs`); sessions last 12 hours.

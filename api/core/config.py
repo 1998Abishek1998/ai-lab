@@ -2,6 +2,8 @@
 import os
 import re
 
+from api.core.password import parse
+
 # API keys, one per client, so one client can be cut off without touching the others.
 #   API_KEYS="shop=<key>,mobile=<key>"   name=key pairs; the name shows up in the access log
 #   API_KEY="<key>"                      single key, logged as client "default"
@@ -30,6 +32,15 @@ def _parse_keys(api_keys, api_key):
 
 
 API_KEYS = _parse_keys(os.environ.get("API_KEYS", ""), os.environ.get("API_KEY", ""))
+
+# UI login: one password, its scrypt hash here (make one with: python3 -m api.core.password).
+# Unset: no /login, the UI uses an API key. Set but malformed: the server doesn't start.
+UI_PASSWORD_HASH = os.environ.get("UI_PASSWORD_HASH", "").strip() or None
+if UI_PASSWORD_HASH:
+    try:
+        parse(UI_PASSWORD_HASH)
+    except ValueError as e:
+        raise RuntimeError(str(e)) from None
 
 # which route files this process serves: "all", or a comma list like "search".
 # Lets /search (torch, ~1 GB per worker) run as its own service, so the light
