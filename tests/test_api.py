@@ -22,6 +22,9 @@ else:
     key = os.environ.setdefault("API_KEY", secrets.token_urlsafe(32))  # before api reads it
     other_key = secrets.token_urlsafe(32)
     os.environ["API_KEYS"] = f"other={other_key}"                      # a second client
+    from api.core.password import make_hash
+    ui_password = "correct horse battery"
+    os.environ["UI_PASSWORD_HASH"] = make_hash(ui_password)             # turns /login on
     from api.main import app
     import logging
     logging.getLogger("api.access").setLevel(logging.WARNING)  # one JSON line per request would bury the output
@@ -64,6 +67,39 @@ assert post("/recommend/similar", {"item": 0}, headers={}).status_code == 401
 # key is checked before the body is read: junk without a key is 401, not 422
 assert client.post("/anomaly", content="{junk", headers={"Content-Type": "application/json"}).status_code == 401
 print("no key / wrong key: 401")
+
+# ---------- password login for the UI (in-process only: needs the hash this run made) ----------
+if not url:
+    from api.core.password import SESSION, check, make_token, parse, token_ok
+    stored = os.environ["UI_PASSWORD_HASH"]
+    assert check(ui_password, stored) and not check("correct horse batterY", stored)
+    assert make_hash(ui_password) != stored                       # new salt each time
+    for bad in ["", "scrypt$16384$8$1$aa$bb", "scrypt:16384:8:1:zz:00", "scrypt:16384:8:1:00:00"]:
+        try:
+            parse(bad)
+            raise AssertionError(f"parsed {bad!r}")
+        except ValueError:
+            pass
+    now = time.time()
+    tok = make_token(stored, now)
+    assert token_ok(tok, stored, now) and not token_ok(tok, stored, now + SESSION + 1)   # expires
+    exp, _, sig = tok.partition(".")
+    assert not token_ok(f"{int(exp) + 9999}.{sig}", stored, now)                       # expiry moved: signature fails
+    assert not token_ok(tok, make_hash(ui_password), now)                              # new hash logs old sessions out
+    assert not token_ok("", stored) and not token_ok("abc", stored) and not token_ok(".", stored)
+
+    assert post("/login", {"password": "wrong"}, headers={}).status_code == 401
+    assert post("/login", {"password": ""}, headers={}).status_code == 422
+    assert post("/login", {"password": "x" * 201}, headers={}).status_code == 422
+    r = post("/login", {"password": ui_password}, headers={})
+    assert r.status_code == 200 and r.json()["expires_in"] == SESSION
+    session = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert client.get("/version", headers=session).status_code == 200
+    assert post("/delivery", {"distance_km": 5, "traffic": 0, "hour": 3}, headers=session).status_code == 200
+    assert client.get("/version", headers={"Authorization": f"Bearer {exp}.{'0' * 64}"}).status_code == 401
+    assert client.get("/version", headers={"Authorization": f"Basic {r.json()['token']}"}).status_code == 401
+    assert client.get("/version", headers={"Authorization": f"Bearer {make_token(stored, now - SESSION - 1)}"}).status_code == 401
+    print("login: wrong password 401, token opens routes, expired or altered token 401")
 
 # ---------- /ui: the browser UI loads without a key, and opens nothing else ----------
 r = client.get("/ui/")
@@ -351,6 +387,16 @@ if not url:
     out = subprocess.run([sys.executable, "-c", "import api.main"], env={**env, "ROUTES": "serch"}, capture_output=True, text=True)
     assert out.returncode != 0 and "unknown ['serch']" in out.stderr
     print("routes: ROUTES=anomaly,delivery skips torch, a typo refuses to start")
+
+    # UI_PASSWORD_HASH: unset means no /login (the key still works); malformed stops startup
+    paths = "import api.main; print(sorted(api.main.app.openapi()['paths']))"
+    out = subprocess.run([sys.executable, "-c", paths], env={**env, "UI_PASSWORD_HASH": ""}, capture_output=True, text=True)
+    assert out.returncode == 0 and "/login" not in out.stdout and "/delivery" in out.stdout, out.stderr
+    out = subprocess.run([sys.executable, "-c", paths], env=env, capture_output=True, text=True)
+    assert out.returncode == 0 and "/login" in out.stdout, out.stderr
+    out = subprocess.run([sys.executable, "-c", "import api.main"], env={**env, "UI_PASSWORD_HASH": "scrypt$16384$8$1$aa$bb"}, capture_output=True, text=True)
+    assert out.returncode != 0 and "UI_PASSWORD_HASH must look like" in out.stderr, out.stderr
+    print("login: off without a hash, a malformed hash refuses to start")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})

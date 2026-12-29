@@ -6,6 +6,7 @@ Setup: python3 -m apps.classify                           (train, saves apps/cla
        python3 -m apps.tiny_lm                            (train, saves apps/tiny_lm_weights.npz)
        export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
        export API_KEYS="shop=<key>,mobile=<key>"           (or one key per client)
+       export UI_PASSWORD_HASH=$(python3 -m api.core.password)   (optional: password login for the UI)
        export ROUTES=search                               (optional: serve only some endpoints, default all)
 Run:   uvicorn api.main:app --reload --reload-include '*.npz'  (dev, http; restarts after a retrain too)
        uvicorn api.main:app --workers 4 --host 0.0.0.0 \\
@@ -22,7 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 
 from api.core.access_log import access_log
-from api.core.config import ROUTES
+from api.core.config import ROUTES, UI_PASSWORD_HASH
 from api.core.security import guard, validation_error
 
 ALL = ["anomaly", "classify", "delivery", "generate", "recommend", "search"]
@@ -36,7 +37,7 @@ app.middleware("http")(access_log)  # added last = runs first, so 401s and 413s 
 app.add_exception_handler(RequestValidationError, validation_error)
 
 # only the chosen route files are imported, so only their models load
-for name in ["health", "version", *chosen]:
+for name in ["health", "version", *(["login"] if UI_PASSWORD_HASH else []), *chosen]:
     app.include_router(import_module(f"api.routes.{name}").router)
 
 # browser UI at /ui (see contexts/ui_plan.md); guard lets it through without a key
