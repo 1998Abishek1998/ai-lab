@@ -1,7 +1,7 @@
 // Shell: router, the one fetch wrapper, errors, live updates, charts, CSV.
 // Pages live in pages.js. Plan and reasons: contexts/ui_plan.md
 import * as pages from "./pages.js";
-import { ticks } from "./logic.js";
+import { hashFor, parseHash, ticks } from "./logic.js";
 
 const KEY = "ai-lab-key";  // sessionStorage: gone when the tab closes, never in a URL
 export const getKey = () => sessionStorage.getItem(KEY);
@@ -258,8 +258,27 @@ export function wireBatch(section, { parse, run, name }) {
 
 const TITLES = { connect: "Connect", digits: "Digits", delivery: "Delivery time", anomaly: "Anomalies", search: "Glossary search", recommend: "Recommendations", generate: "Text generator" };
 
+let current = null;  // the page on screen
+
+// Shareable links: a page writes its inputs into the hash after a run, so the address bar can be sent.
+// replaceState: no history entry per slider move, and no hashchange, so the page isn't rebuilt.
+export function share(name, params) {
+  if (name === current) history.replaceState(null, "", hashFor(name, params));  // a late answer from a page left behind writes nothing
+}
+
+// Fill the named inputs from the link and return its params. Range inputs clamp a value out of range themselves.
+export function fromLink(root, names) {
+  const { params } = parseHash(location.hash);
+  for (const n of names) {
+    const input = root.querySelector(`input[name="${n}"], textarea[name="${n}"]`);
+    if (input && params.has(n)) input.value = params.get(n);
+  }
+  return params;
+}
+
 function route(focus) {
-  const name = location.hash.replace(/^#\/?/, "") || (getKey() ? "digits" : "connect");
+  const name = parseHash(location.hash).name || (getKey() ? "digits" : "connect");
+  current = name;
   const main = document.getElementById("main");
   const tpl = document.getElementById(`page-${name}`) ?? document.getElementById("page-missing");
   main.replaceChildren(tpl.content.cloneNode(true));

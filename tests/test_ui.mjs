@@ -2,7 +2,7 @@
 // Run: node tests/test_ui.mjs   (prints ok)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { MIN_ON, photoToPixels, MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
+import { hashFor, parseHash, MIN_ON, photoToPixels, MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
 
 const throws = (fn, part) => assert.throws(fn, (e) => e.message.includes(part), part);
 const row = (x) => Array(64).fill(x).join(",");
@@ -133,6 +133,18 @@ const at = (ox, oy, scale) => { const g = new Float32Array(256 * 256).fill(1);
     if (by >= 0 && by < 32 && bx >= 0 && bx < 32 && SAMPLE[(by >> 2) * 8 + (bx >> 2)] >= 8) g[y * 256 + x] = 0; } return photoToPixels(g, 256, 256); };
 assert.deepEqual(at(0, 0, 3), at(150, 120, 3), "position doesn't matter");
 assert.ok(at(10, 10, 7).reduce((a, b, i) => a + Math.abs(b - at(160, 150, 3)[i]), 0) / 64 < 1.5, "size barely matters");
+
+// shareable links: a "?", "&", "#" or "=" typed in a question survives the round trip, and the page name ignores the query
+const q = "what is a? b & c #d =e ünï";
+const link = hashFor("search", { question: q, k: 5, item: null });
+assert.equal(link.split("?").length, 2, link);
+assert.equal(parseHash(link).name, "search");
+assert.equal(parseHash(link).params.get("question"), q);
+assert.equal(parseHash(link).params.get("k"), "5");
+assert.ok(!parseHash(link).params.has("item"));                                   // null left out
+assert.equal(parseHash(hashFor("generate", { prompt: "The " })).params.get("prompt"), "The ");  // trailing space kept
+assert.equal(parseHash("#/delivery").name, "delivery");
+assert.equal(parseHash("").name, "");
 
 // CSP (default-src 'self') blocks style="" attributes: none in the page, none built in JS
 assert.ok(!/style="/.test(readFileSync("ui/index.html", "utf8")), "inline style attribute in index.html");
