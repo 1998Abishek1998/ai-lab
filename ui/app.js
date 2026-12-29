@@ -1,7 +1,7 @@
 // Shell: router, the one fetch wrapper, errors, live updates, charts, CSV.
 // Pages live in pages.js. Plan and reasons: contexts/ui_plan.md
 import * as pages from "./pages.js";
-import { hashFor, parseHash, ticks } from "./logic.js";
+import { hashFor, parseHash, remember, ticks } from "./logic.js";
 
 const KEY = "ai-lab-key";  // sessionStorage: gone when the tab closes, never in a URL
 export const getKey = () => sessionStorage.getItem(KEY);
@@ -262,8 +262,39 @@ let current = null;  // the page on screen
 
 // Shareable links: a page writes its inputs into the hash after a run, so the address bar can be sent.
 // replaceState: no history entry per slider move, and no hashchange, so the page isn't rebuilt.
-export function share(name, params) {
-  if (name === current) history.replaceState(null, "", hashFor(name, params));  // a late answer from a page left behind writes nothing
+// The summary goes in the page's "Recent runs" list (localStorage), so runs can be compared and reopened.
+export function share(name, params, summary) {
+  if (name !== current) return;  // a late answer from a page left behind writes nothing
+  const hash = hashFor(name, params);
+  history.replaceState(null, "", hash);
+  clearTimeout(pending);
+  // ponytail: saved once the inputs rest 1 s, so a dragged slider keeps its last stop, not every step
+  pending = setTimeout(() => {
+    saveRuns(remember(runs(), { name, hash, summary, at: Date.now() }));
+    if (name === current) drawRuns(name);
+  }, 1000);
+}
+
+// Saved history in localStorage: questions, prompts, settings and a one-line result. Never the key.
+const RUNS = "ai-lab-runs";
+let pending;
+const runs = () => { try { return JSON.parse(localStorage.getItem(RUNS)) ?? []; } catch { return []; } };
+const saveRuns = (list) => { try { localStorage.setItem(RUNS, JSON.stringify(list)); } catch { /* storage off or full: no history */ } };
+
+function drawRuns(name) {
+  const main = document.getElementById("main");
+  main.querySelector(":scope > .recent")?.remove();
+  const mine = runs().filter((r) => r.name === name);
+  if (!mine.length) return;
+  const when = (t) => new Date(t).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  main.append(el("section", { class: "recent", "aria-label": "Recent runs" },
+    el("div", { class: "head" },
+      el("h2", {}, "Recent runs"),
+      el("button", { type: "button", class: "quiet", onclick: () => { saveRuns(runs().filter((r) => r.name !== name)); drawRuns(name); } }, "Clear")),
+    el("p", { class: "note" }, "Kept in this browser. Open one to run it again."),
+    el("ol", {}, mine.map((r) => el("li", {},
+      el("a", { href: r.hash, "aria-current": r.hash === location.hash ? "true" : null }, r.summary),
+      el("time", { datetime: new Date(r.at).toISOString() }, when(r.at)))))));
 }
 
 // Fill the named inputs from the link and return its params. Range inputs clamp a value out of range themselves.
@@ -288,6 +319,7 @@ function route(focus) {
   }
   document.title = `${TITLES[name] ?? "Not found"}, ai-lab`;
   pages[name]?.(main);
+  drawRuns(name);
   if (focus) main.focus();
 }
 
