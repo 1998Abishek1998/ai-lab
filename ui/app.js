@@ -3,10 +3,19 @@
 import * as pages from "./pages.js";
 import { hashFor, parseHash, remember, ticks } from "./logic.js";
 
-const KEY = "ai-lab-key";  // sessionStorage: gone when the tab closes, never in a URL
+// API key or session token from /login: sessionStorage, gone when the tab closes, never in a URL. One at a time.
+const KEY = "ai-lab-key";
+const SESSION = "ai-lab-session";
 export const getKey = () => sessionStorage.getItem(KEY);
-export const setKey = (k) => sessionStorage.setItem(KEY, k);
-export const forgetKey = () => sessionStorage.removeItem(KEY);
+const getSession = () => sessionStorage.getItem(SESSION);
+export const signedIn = () => Boolean(getKey() || getSession());
+export const logOut = () => { sessionStorage.removeItem(KEY); sessionStorage.removeItem(SESSION); };
+export const setKey = (k) => { logOut(); sessionStorage.setItem(KEY, k); };
+export const setSession = (t) => { logOut(); sessionStorage.setItem(SESSION, t); };
+
+// set when a session token is refused; the Connect page says so once
+let ended = false;
+export const takeEnded = () => { const e = ended; ended = false; return e; };
 
 // ---------- DOM ----------
 
@@ -44,13 +53,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The only place that calls fetch. GET when body is undefined, else POST JSON.
 export async function api(path, body, { signal, retried = false } = {}) {
-  const key = getKey();
+  const key = getKey(), session = getSession();
   const rid = requestId();
-  if (!key && path !== "/health") {
-    throw new ApiError(401, "Connect first: paste the API key on the Connect page.");
+  const open = path === "/health" || path === "/login";
+  if (!key && !session && !open) {
+    throw new ApiError(401, "Log in first, on the Connect page.");
   }
   const headers = { "X-Request-ID": rid };
-  if (key) headers["X-API-Key"] = key;
+  if (!open && session) headers.Authorization = `Bearer ${session}`;
+  else if (!open && key) headers["X-API-Key"] = key;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let r;
   try {
@@ -67,11 +78,25 @@ export async function api(path, body, { signal, retried = false } = {}) {
     return api(path, body, { signal, retried: true });
   }
   const detail = await r.json().then((j) => j.detail, () => null);
+  if (r.status === 401 && !open && session) return sessionEnded(id);
   throw toError(r.status, detail, path, id);
+}
+
+// a refused token has expired (12 hours) or the password changed: back to Connect to log in again
+function sessionEnded(requestId) {
+  logOut();
+  setStatus("off", "Session ended");
+  ended = true;
+  if (current !== "connect") location.hash = "#/connect";  // already there: the Connect page shows it itself
+  throw new ApiError(401, "Session ended, log in again.", { requestId });
 }
 
 function toError(status, detail, path, requestId) {
   const opts = { requestId };
+  if (path === "/login" && status === 401) return new ApiError(401, "Wrong password.", opts);
+  if (path === "/login" && status === 404) {
+    return new ApiError(404, "This server has no password login (UI_PASSWORD_HASH isn't set). Use an API key instead.", opts);
+  }
   switch (status) {
     case 401:
       setStatus("bad", "Key refused");
@@ -158,12 +183,12 @@ export async function checkServer() {
   } catch {
     return;  // api() already set "Server unreachable"
   }
-  if (!getKey()) return setStatus("off", "Online, no key yet");
+  if (!signedIn()) return setStatus("off", "Online, not logged in");
   try {
     const v = await api("/version");
     setStatus("on", `Connected, ${v.git_sha.slice(0, 7)}`);
     return v;
-  } catch { /* api() set "Key refused" */ }
+  } catch { /* api() set "Key refused" or "Session ended" */ }
 }
 
 // ---------- charts (plain SVG) ----------
@@ -317,7 +342,7 @@ export function fromLink(root, names) {
 }
 
 function route(focus) {
-  const name = parseHash(location.hash).name || (getKey() ? "digits" : "connect");
+  const name = parseHash(location.hash).name || (signedIn() ? "digits" : "connect");
   current = name;
   const main = document.getElementById("main");
   const tpl = document.getElementById(`page-${name}`) ?? document.getElementById("page-missing");

@@ -390,13 +390,17 @@ if not url:
 
     # UI_PASSWORD_HASH: unset means no /login (the key still works); malformed stops startup
     paths = "import api.main; print(sorted(api.main.app.openapi()['paths']))"
-    out = subprocess.run([sys.executable, "-c", paths], env={**env, "UI_PASSWORD_HASH": ""}, capture_output=True, text=True)
-    assert out.returncode == 0 and "/login" not in out.stdout and "/delivery" in out.stdout, out.stderr
+    no_login = ("from fastapi.testclient import TestClient; import api.main; c = TestClient(api.main.app); "
+                "print(c.post('/login', json={'password': 'x'}).status_code, sorted(api.main.app.openapi()['paths']))")
+    out = subprocess.run([sys.executable, "-c", no_login], env={**env, "UI_PASSWORD_HASH": ""}, capture_output=True, text=True)
+    # 404, not 401: the UI tells "no password login here" apart from "wrong password"
+    last = out.stdout.splitlines()[-1] if out.stdout else ""   # the access log prints its own line first
+    assert out.returncode == 0 and last.startswith("404") and "/login" not in last and "/delivery" in last, out.stderr
     out = subprocess.run([sys.executable, "-c", paths], env=env, capture_output=True, text=True)
     assert out.returncode == 0 and "/login" in out.stdout, out.stderr
     out = subprocess.run([sys.executable, "-c", "import api.main"], env={**env, "UI_PASSWORD_HASH": "scrypt$16384$8$1$aa$bb"}, capture_output=True, text=True)
     assert out.returncode != 0 and "UI_PASSWORD_HASH must look like" in out.stderr, out.stderr
-    print("login: off without a hash, a malformed hash refuses to start")
+    print("login: off without a hash (404), a malformed hash refuses to start")
 
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})

@@ -39,15 +39,24 @@
 
 <template id="page-connect">
   <h1>Connect</h1>
-  <p class="lede">Paste the API key the server was started with. It stays in this tab only and is gone when you close it.</p>
-  <form class="key-form" id="key-form">
-    <label class="field grow"><span>API key</span>
-      <input type="password" name="key" autocomplete="off" spellcheck="false" required minlength="32" placeholder="32 or more characters">
+  <p class="lede">Log in with the UI password. A login lasts 12 hours, in this tab only: closing the tab logs you out.</p>
+  <form class="key-form" id="login-form">
+    <label class="field grow"><span>Password</span>
+      <input type="password" name="password" autocomplete="current-password" required maxlength="200">
     </label>
-    <button>Connect</button>
-    <button type="button" class="quiet" id="forget">Forget key</button>
+    <button>Log in</button>
   </form>
+  <details class="use-key" id="use-key">
+    <summary>Use an API key instead</summary>
+    <form class="key-form" id="key-form">
+      <label class="field grow"><span>API key</span>
+        <input type="password" name="key" autocomplete="off" spellcheck="false" required minlength="32" placeholder="32 or more characters">
+      </label>
+      <button>Connect</button>
+    </form>
+  </details>
   <div class="error" role="alert" hidden></div>
+  <div class="row"><button type="button" class="quiet" id="logout" hidden>Log out</button></div>
   <section class="facts-block" id="facts" hidden>
     <h2>What this server runs</h2>
     <p class="note">Two servers giving different answers? Compare these.</p>

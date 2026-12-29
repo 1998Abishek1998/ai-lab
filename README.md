@@ -45,6 +45,16 @@ uvicorn api.main:app --reload --reload-include '*.npz'  # docs at http://127.0.0
 python3 -m tests.test_api      # prints ok
 ```
 
+### Password login for the UI (optional)
+
+Without it, the UI asks for an API key. With it, the UI asks for a password and the key moves under "Use an API key instead".
+
+```
+python3 -m api.core.password   # asks twice, prints scrypt:16384:8:1:<salt>:<hash>
+```
+
+Put the line in `.env` (git ignores it) as `UI_PASSWORD_HASH=scrypt:...` (or `export` it), then restart the server. A login lasts 12 hours, in that browser tab only. To change the password, make a new hash and replace the line: every open login ends. The hash can't be turned back into the password; at login the server hashes what was typed and compares. Scripts and `/docs` keep using the API key.
+
 Scaling numbers and what to batch: [theories/api.md](theories/api.md#scaling).
 
 ## Docs
