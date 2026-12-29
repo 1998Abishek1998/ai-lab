@@ -274,7 +274,7 @@ export function delivery(root) {
   });
 
   const go = live(async (signal) => {
-    clearError(box);
+    clearError(box, root);
     const trip = { distance_km: val("distance_km"), traffic: val("traffic"), hour: val("hour") };
     try {
       const key = `${trip.distance_km}|${trip.traffic}`;

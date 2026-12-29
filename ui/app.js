@@ -101,23 +101,32 @@ function toError(status, detail, path, requestId) {
 
 // ---------- errors on the page ----------
 
+// A 422 message goes under its own field when the page has an input by that name; the rest (rows of a
+// batch, the body as a whole) stay listed in the panel.
 export function showError(box, err, root) {
   if (!box) return;
   box.hidden = false;
-  box.replaceChildren(el("p", {}, err.message || String(err)));
-  if (err.fields?.length) box.append(el("ul", {}, err.fields.map((f) => el("li", {}, `${f.where || "body"}: ${f.msg}`))));
+  const left = [];
+  for (const f of err.fields ?? []) {
+    // input or textarea, never the <output> of the same name beside a slider
+    const input = f.where === f.name && root?.querySelector(`input[name="${CSS.escape(f.name)}"], textarea[name="${CSS.escape(f.name)}"]`);
+    if (!input) { left.push(f); continue; }
+    input.setAttribute("aria-invalid", "true");
+    // inside the label, so it is read with the field's name and sits under the input
+    (input.closest("label") ?? input.parentElement).append(el("span", { class: "field-error" }, f.msg));
+  }
+  box.replaceChildren(el("p", {}, err.fields?.length && !left.length ? "The server refused some inputs. See the marked fields." : err.message || String(err)));
+  if (left.length) box.append(el("ul", {}, left.map((f) => el("li", {}, `${f.where || "body"}: ${f.msg}`))));
   if (err.requestId) {
     const copy = el("button", { type: "button", class: "quiet", onclick: () => navigator.clipboard?.writeText(err.requestId).then(() => (copy.textContent = "Copied")) }, "Copy");
     box.append(el("p", { class: "rid" }, "Request id ", el("code", {}, err.requestId), copy));
-  }
-  for (const f of err.fields ?? []) {
-    root?.querySelector(`[name="${CSS.escape(f.name)}"]`)?.setAttribute("aria-invalid", "true");
   }
 }
 
 export function clearError(box, root) {
   if (box) { box.hidden = true; box.replaceChildren(); }
   root?.querySelectorAll("[aria-invalid]").forEach((n) => n.removeAttribute("aria-invalid"));
+  root?.querySelectorAll(".field-error").forEach((n) => n.remove());
 }
 
 // ---------- live updates ----------
