@@ -279,5 +279,22 @@ Features, build when asked:
    Found doing this: Generate always sent `temperature: 0` and got a 422, because `form.temperature` also matched the `<output name="temperature">`. Now reads the slider by `input[name=...]`.
 10. [x] Saved history: each run of search, delivery, recommend and generate goes into `localStorage` (`ai-lab-runs`) as its shareable link plus a one-line result ("12 km, traffic 0.9, 8:00: 79.9 min"). A "Recent runs" list at the foot of the page shows that page's last 10, newest first; opening one runs it again, and the one on screen is in bold. A repeat moves to the top instead of showing twice. Saved once the inputs rest 1 s, so a dragged slider keeps its last stop, not every step. "Clear" empties that page's list. The API key is never stored there (it stays in `sessionStorage`). `remember()` in `logic.js`, 5 checks. Storage off or full: no history, nothing breaks.
 11. [x] Colours: three themes, picked under "Colours" in the sidebar (a row under the nav on phones). White and Dark: each colour token is one `light-dark(white, dark)` value, so with nothing picked the page follows the system setting (`color-scheme: light dark`) and form controls and scrollbars match. Teal and pink: one `[data-theme="teal"]` block, light pink paper, deep teal ink, teal plot. A pick is saved in `localStorage` (`ai-lab-theme`). Every text colour is at least 4.5:1 on the paper and on the sheets, in all three. The old blue-grey paper `#E6ECEF` is now plain white. The drawing canvas on Digits stays white with dark ink in every theme, since that is what the model reads. Known limit (`ponytail:` note): a pick that differs from the system flashes once on load, because the theme is set from the deferred module. Also fixed: `button:hover` was a fixed navy; it is mixed from `--ink` now. Search results' inner bullet lists no longer get the divider lines (`.hits > li`).
-12. [ ] Login and accounts: not needed while the API key is the login.
+12. [ ] Login: one password for the UI, its hash in the env. Planned, not built: see "Plan: password login" below.
 13. [x] Retrained the digit model on varied copies of the training digits. Round and flat 0s and open 6s read right; clean accuracy unchanged at 98.3%. New `/version` hash for `classify_weights.npz`. See the bug section above.
+
+## Plan: password login (item 12)
+
+Not built yet. One password, its hash in the env; no accounts, no database, no reset, no server-side sessions.
+
+A hash can't be decrypted. At login the server hashes the typed password again with the salt stored in the hash and checks the two match. To change the password, make a new hash and replace the env line.
+
+1. **Make a hash**: `python3 -m api.core.password` asks for the password twice (`getpass`, not shown) and prints one line, `scrypt$16384$8$1$<salt>$<hash>`. Put it in `.env` as `UI_PASSWORD_HASH=...`. `hashlib.scrypt` is stdlib (no new dependency) and slow on purpose, so offline guessing is expensive.
+2. **Config** (`api/core/config.py`): `UI_PASSWORD_HASH` is optional. Unset: no login, the UI uses the API key as now. Set but malformed: the server doesn't start (fail closed, like a short key).
+3. **`POST /login {password}`** (open path): scrypt the password, `secrets.compare_digest` against the hash. Wrong: 401. Right: a session token, expiry plus HMAC signature, 12 hours. Stateless, so it works across workers and the separate search container. The HMAC secret is derived from `UI_PASSWORD_HASH`, so changing the password also logs every session out.
+4. **`guard`** (`api/core/security.py`): accepts `X-API-Key` as now, or `Authorization: Bearer <token>`. Expired or altered token: 401. Logged as client `ui`.
+5. **nginx**: a tighter limit on `/login` only, about 5 a minute per IP, against guessing.
+6. **UI, Connect page**: a password field is the main way in; the API key field moves under "Use an API key instead". The token goes in `sessionStorage` like the key, so it's gone when the tab closes. An expired token sends the user back to Connect with "Session ended, log in again". A "Log out" button.
+7. **Tests** (`tests/test_api.py`): right password gets a token, wrong gets 401, the token opens the model routes, an expired or altered token gets 401, no hash set means `/login` is 404 and the key still works, the hash tool's output verifies its own password.
+8. **Docs**: `UI_PASSWORD_HASH` passed through in `docker-compose.yml`, a short README section, item 12 ticked.
+
+Defaults to confirm before building: the key stays as a fallback on the Connect page (or password only in the UI, key only for scripts and `/docs`); sessions last 12 hours.
