@@ -52,9 +52,9 @@ secured = [Depends(require_key)]
 
 
 # no key needed: health checks and the docs pages (they hold no data)
-OPEN_PATHS = {"/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
-if UI_PASSWORD_HASH:
-    OPEN_PATHS.add("/login")  # unset: /login isn't served, and asking for it without a key is a plain 401
+# /login too: with UI_PASSWORD_HASH unset the route isn't there, so the answer is 404 ("no password login"),
+# not a 401 the UI would read as a wrong password
+OPEN_PATHS = {"/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/login"}
 
 # the browser UI (ui/): static files only, no data. Its API calls still send the key
 UI_CSP = "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"

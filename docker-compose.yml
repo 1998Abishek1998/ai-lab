@@ -5,6 +5,7 @@
 # Only nginx is reachable from outside.
 #
 # Run:  export API_KEYS="shop=<key>,mobile=<key>"     (or API_KEY, or put them in .env)
+#       UI_PASSWORD_HASH=...  in .env                 (optional: password login for the UI, see README)
 #       GIT_SHA=$(git rev-parse HEAD) docker compose up --build -d
 x-app: &app
   build:
@@ -16,6 +17,7 @@ x-app: &app
   environment: &env
     API_KEY: ${API_KEY:-}
     API_KEYS: ${API_KEYS:-}
+    UI_PASSWORD_HASH: ${UI_PASSWORD_HASH:-}   # both services: a token from /login has to work on /search too
     FORWARDED_ALLOW_IPS: "*"   # safe: only nginx can reach these containers
 
 services:

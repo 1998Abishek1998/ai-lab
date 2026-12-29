@@ -288,6 +288,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .gen .new { color: var(--plot); }
 
+.use-key { margin: 0 0 calc(2 * var(--u)); }
+.use-key summary { cursor: pointer; font-size: var(--t-sm); color: var(--graphite); width: max-content; }
+.use-key summary:hover { color: var(--ink); }
+.use-key[open] summary { margin-bottom: calc(1.5 * var(--u)); }
+
 .facts-block { margin-top: calc(5 * var(--u)); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--u) calc(3 * var(--u)); margin: calc(2 * var(--u)) 0 0; }
 .facts dt { color: var(--graphite); }

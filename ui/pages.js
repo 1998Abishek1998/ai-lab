@@ -1,6 +1,6 @@
 // One function per page. Each gets the <main> with its template already cloned in.
 // Model output always goes in as text (el(), textContent), never as HTML.
-import { api, checkServer, clearError, el, forgetKey, fromLink, getKey, live, plot, setKey, share, showError, table, wireBatch } from "./app.js";
+import { api, checkServer, clearError, el, fromLink, live, logOut, plot, setKey, setSession, share, showError, signedIn, table, takeEnded, wireBatch } from "./app.js";
 import { MAX_VALUES, decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, photoToPixels, windowCap } from "./logic.js";
 
 const $ = (root, sel) => root.querySelector(sel);
@@ -27,40 +27,67 @@ function bar(label, fraction, value) {
 // ---------- Connect ----------
 
 export function connect(root) {
+  const login = $(root, "#login-form");
   const form = $(root, "#key-form");
   const box = $(root, ".error");
   const facts = $(root, "#facts");
+  const logout = $(root, "#logout");
 
   const show = (v) => {
     facts.hidden = false;
+    logout.hidden = false;
     $(root, "#facts-list").replaceChildren(
       el("dt", {}, "Commit"), el("dd", {}, v.git_sha),
       ...Object.entries(v.models).flatMap(([file, hash]) => [el("dt", {}, file), el("dd", {}, hash)]));
   };
 
+  if (takeEnded()) showError(box, { message: "Session ended, log in again." });
+
+  login.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearError(box, root);
+    const btn = login.querySelector("button");
+    btn.disabled = true;
+    try {
+      const { token } = await api("/login", { password: login.password.value });
+      setSession(token);
+      login.reset();
+      const v = await checkServer();
+      if (v) show(v);
+    } catch (err) {
+      if (err.status === 404) $(root, "#use-key").open = true;  // no password login on this server
+      showError(box, err, root);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    clearError(box);
+    clearError(box, root);
     setKey(form.key.value.trim());
     const v = await checkServer();
     if (v) {
       form.reset();
       show(v);
     } else {
-      showError(box, { message: document.getElementById("status").dataset.state === "bad" && getKey()
+      showError(box, { message: document.getElementById("status").dataset.state === "bad" && signedIn()
         ? "The server refused this key, or can't be reached. Check the key the server was started with (API_KEY or API_KEYS)."
         : "Can't reach the server." });
-      forgetKey();
+      logOut();
     }
   });
 
-  $(root, "#forget").addEventListener("click", () => {
-    forgetKey();
+  logout.addEventListener("click", () => {
+    logOut();
     facts.hidden = true;
+    logout.hidden = true;
+    clearError(box, root);
     checkServer();
   });
 
-  if (getKey()) checkServer().then((v) => v && show(v));
+  const ok = (v) => (v ? show(v) : takeEnded() && showError(box, { message: "Session ended, log in again." }));
+  if (signedIn()) checkServer().then(ok);
 }
 
 // ---------- Digits ----------
