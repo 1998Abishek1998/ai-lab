@@ -146,6 +146,10 @@ input[type="text"], input[type="password"], input[type="search"], input[type="nu
 }
 textarea { padding: var(--u); resize: vertical; width: 100%; font-variant-numeric: tabular-nums; }
 input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--signal); }
+.field-error { color: var(--signal); font-size: var(--t-sm); max-width: 40ch; }
+/* a message under a field makes that label taller: keep the buttons level with the inputs, not the messages */
+.key-form:has(.field-error) { align-items: start; }
+.key-form:has(.field-error) > button { margin-top: calc(var(--t-sm) * 1.45 + 4px); }
 input[type="range"] { width: 100%; accent-color: var(--plot); margin: 4px 0; }
 input[type="file"] { font: inherit; font-size: var(--t-sm); color: var(--graphite); max-width: 100%; }
 
