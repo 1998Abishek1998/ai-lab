@@ -286,7 +286,7 @@ export function delivery(root) {
       now = [trip.hour, single.minutes];
       $(root, "#minutes").textContent = single.minutes.toFixed(1);
       drawChart();
-      share("delivery", trip);
+      share("delivery", trip, `${trip.distance_km} km, traffic ${trip.traffic}, ${clock(trip.hour)}: ${single.minutes.toFixed(1)} min`);
     } catch (e) {
       if (e.name === "AbortError") throw e;
       showError(box, e, root);
@@ -461,7 +461,7 @@ export function search(root) {
     try {
       const body = { question: form.question.value, k: Number(form.k.value) };
       const { results } = await api("/search", body);
-      share("search", body);
+      share("search", body, `"${body.question}": ${results[0] ? `${results[0].term} (${results[0].score.toFixed(2)})` : "no match"}`);
       $(root, "#weak").hidden = !(results[0]?.score < 0.3);
       $(root, "#hits").replaceChildren(...results.map((h) => el("li", {},
         el("div", { class: "head" },
@@ -509,7 +509,7 @@ export function recommend(root) {
       $(root, "#sim-note").textContent = `People who liked item ${item} also liked these. Score is how alike, up to 1. Pick one to keep going.`;
       itemList($(root, "#sim-items"), r.items, 1, (s) => s.toFixed(3));
       mark();
-      share("recommend", { ...shown, item });
+      share("recommend", { ...shown, item }, `Item ${item}: most alike item ${r.items[0]?.item ?? "none"}`);
     } catch (e) {
       showError(box, e, root);
     }
@@ -527,7 +527,8 @@ export function recommend(root) {
         : "Predicted rating, about 1 to 5. Items the user already rated are left out.";
       itemList($(root, "#rec-items"), r.items, 5, (s) => s.toFixed(2));
       shown = { user: user ?? "new", n: body.n };
-      share("recommend", current === null ? shown : { ...shown, item: current });
+      share("recommend", current === null ? shown : { ...shown, item: current },
+        `${r.cold_start ? "New user" : `User ${r.user}`}: top item ${r.items[0]?.item ?? "none"} (${r.items[0]?.score.toFixed(2) ?? "–"})`);
     } catch (e) {
       showError(box, e, root);
     }
@@ -559,7 +560,7 @@ export function generate(root) {
       const r = await api("/generate", body);
       last = body;
       again.disabled = false;
-      share("generate", body);
+      share("generate", body, `Seed ${body.seed}, t ${body.temperature}: ${(r.prompt + r.text).slice(0, 60)}…`);
       $(root, "#out").replaceChildren(el("span", {}, r.prompt), el("span", { class: "new" }, r.text));
       $(root, "#seed-used").textContent = `Seed ${body.seed}. Put it in the seed box to get this text again later.`;
     } catch (e) {

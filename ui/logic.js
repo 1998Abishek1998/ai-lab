@@ -286,5 +286,11 @@ export function parseHash(hash) {
   return i < 0 ? { name: h, params: new URLSearchParams() } : { name: h.slice(0, i), params: new URLSearchParams(h.slice(i + 1)) };
 }
 
+// saved history: newest first, a run already in the list moves to the top, at most `cap` per page
+export function remember(list, entry, cap = 10) {
+  let n = 0;
+  return [entry, ...list.filter((e) => e.hash !== entry.hash)].filter((e) => e.name !== entry.name || ++n <= cap);
+}
+
 export const hashFor = (name, params) =>
   `#/${name}?${new URLSearchParams(Object.entries(params).filter(([, v]) => v != null))}`;

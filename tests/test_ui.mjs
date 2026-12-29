@@ -2,7 +2,7 @@
 // Run: node tests/test_ui.mjs   (prints ok)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hashFor, parseHash, MIN_ON, photoToPixels, MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
+import { hashFor, parseHash, remember, MIN_ON, photoToPixels, MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
 
 const throws = (fn, part) => assert.throws(fn, (e) => e.message.includes(part), part);
 const row = (x) => Array(64).fill(x).join(",");
@@ -145,6 +145,19 @@ assert.ok(!parseHash(link).params.has("item"));                                 
 assert.equal(parseHash(hashFor("generate", { prompt: "The " })).params.get("prompt"), "The ");  // trailing space kept
 assert.equal(parseHash("#/delivery").name, "delivery");
 assert.equal(parseHash("").name, "");
+
+// saved history: newest first, a repeat moves up, at most cap per page, other pages untouched
+const run = (name, hash) => ({ name, hash, summary: hash, at: 0 });
+let runs = [];
+for (let i = 0; i < 12; i++) runs = remember(runs, run("search", `#s${i}`));
+runs = remember(runs, run("delivery", "#d"));
+assert.equal(runs.filter((r) => r.name === "search").length, 10);
+assert.equal(runs[1].hash, "#s11");
+runs = remember(runs, run("search", "#s5"));
+assert.deepEqual(runs.slice(0, 3).map((r) => r.hash), ["#s5", "#d", "#s11"]);
+assert.equal(runs.filter((r) => r.hash === "#s5").length, 1);
+runs = remember(runs, run("search", "#s99"));
+assert.ok(runs.some((r) => r.hash === "#d"), "another page's runs don't count toward the cap");
 
 // CSP (default-src 'self') blocks style="" attributes: none in the page, none built in JS
 assert.ok(!/style="/.test(readFileSync("ui/index.html", "utf8")), "inline style attribute in index.html");
