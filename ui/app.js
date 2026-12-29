@@ -323,6 +323,24 @@ function route(focus) {
   if (focus) main.focus();
 }
 
+// ---------- colours ----------
+
+// Until one is picked, white or dark follows the system (CSS light-dark()). A pick is kept in localStorage.
+// ponytail: set from this deferred module, so a picked theme that differs from the system flashes once on load;
+// a tiny blocking script in <head> would fix it if that bites
+const THEME = "ai-lab-theme";
+const themes = document.getElementById("theme");
+const picked = (() => { try { return localStorage.getItem(THEME); } catch { return null; } })();
+if (["white", "dark", "teal"].includes(picked)) document.documentElement.dataset.theme = picked;
+const system = matchMedia("(prefers-color-scheme: dark)");
+const showTheme = () => (themes.elements.theme.value = document.documentElement.dataset.theme ?? (system.matches ? "dark" : "white"));
+system.addEventListener("change", showTheme);
+themes.addEventListener("change", (e) => {
+  document.documentElement.dataset.theme = e.target.value;
+  try { localStorage.setItem(THEME, e.target.value); } catch { /* storage off: kept for this visit */ }
+});
+showTheme();
+
 window.addEventListener("hashchange", () => route(true));
 route(false);
 checkServer();
