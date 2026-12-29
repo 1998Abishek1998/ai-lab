@@ -1,6 +1,6 @@
 // One function per page. Each gets the <main> with its template already cloned in.
 // Model output always goes in as text (el(), textContent), never as HTML.
-import { api, checkServer, clearError, el, forgetKey, getKey, live, plot, setKey, showError, table, wireBatch } from "./app.js";
+import { api, checkServer, clearError, el, forgetKey, fromLink, getKey, live, plot, setKey, share, showError, table, wireBatch } from "./app.js";
 import { MAX_VALUES, decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, photoToPixels, windowCap } from "./logic.js";
 
 const $ = (root, sel) => root.querySelector(sel);
@@ -262,6 +262,7 @@ const HOURS = Array.from({ length: 96 }, (_, i) => i / 4);  // every 15 minutes
 export function delivery(root) {
   const box = root.querySelector(":scope > .error");
   const val = (n) => Number($(root, `input[name="${n}"]`).value);
+  fromLink(root, ["distance_km", "traffic", "hour"]);
   outputs(root, { distance_km: (x) => x.toFixed(1), traffic: (x) => `${x.toFixed(2)} ${x < 0.2 ? "(empty roads)" : x > 0.8 ? "(jammed)" : ""}`, hour: clock });
 
   let curve = null, curveFor = "", now = null;
@@ -285,6 +286,7 @@ export function delivery(root) {
       now = [trip.hour, single.minutes];
       $(root, "#minutes").textContent = single.minutes.toFixed(1);
       drawChart();
+      share("delivery", trip);
     } catch (e) {
       if (e.name === "AbortError") throw e;
       showError(box, e, root);
@@ -457,7 +459,9 @@ export function search(root) {
     const btn = form.querySelector("button");
     btn.disabled = true;
     try {
-      const { results } = await api("/search", { question: form.question.value, k: Number(form.k.value) });
+      const body = { question: form.question.value, k: Number(form.k.value) };
+      const { results } = await api("/search", body);
+      share("search", body);
       $(root, "#weak").hidden = !(results[0]?.score < 0.3);
       $(root, "#hits").replaceChildren(...results.map((h) => el("li", {},
         el("div", { class: "head" },
@@ -473,6 +477,7 @@ export function search(root) {
       btn.disabled = false;
     }
   });
+  if (fromLink(root, ["question", "k"]).get("question")) form.requestSubmit();
 }
 
 // ---------- Recommendations ----------
@@ -482,6 +487,7 @@ export function recommend(root) {
   const box = $(root, ".error");
   let trail = [];
   let current = null;
+  let shown = {};  // what the link carries: user ("new" for cold start), n, and the item when one is open
 
   const itemList = (list, items, scale, fmt) => list.replaceChildren(...items.map(({ item, score }) =>
     el("li", {}, el("button", { type: "button", "aria-pressed": item === current ? "true" : "false", onclick: () => similar(item, true) },
@@ -503,6 +509,7 @@ export function recommend(root) {
       $(root, "#sim-note").textContent = `People who liked item ${item} also liked these. Score is how alike, up to 1. Pick one to keep going.`;
       itemList($(root, "#sim-items"), r.items, 1, (s) => s.toFixed(3));
       mark();
+      share("recommend", { ...shown, item });
     } catch (e) {
       showError(box, e, root);
     }
@@ -519,6 +526,8 @@ export function recommend(root) {
         ? "No ratings to go on, so these are the best-rated items overall, not personal."
         : "Predicted rating, about 1 to 5. Items the user already rated are left out.";
       itemList($(root, "#rec-items"), r.items, 5, (s) => s.toFixed(2));
+      shown = { user: user ?? "new", n: body.n };
+      share("recommend", current === null ? shown : { ...shown, item: current });
     } catch (e) {
       showError(box, e, root);
     }
@@ -526,7 +535,10 @@ export function recommend(root) {
 
   form.addEventListener("submit", (e) => { e.preventDefault(); picks(Number(form.user.value)); });
   $(root, "#new-user").addEventListener("click", () => picks(null));
-  picks(Number(form.user.value));
+  const link = fromLink(root, ["user", "n"]);
+  // picks first, then the item: share() writes what's shown, so the link keeps both
+  picks(link.get("user") === "new" ? null : Number(form.user.value))
+    .then(() => link.has("item") && similar(Number(link.get("item")), true));
 }
 
 // ---------- Text generator ----------
@@ -535,6 +547,7 @@ export function generate(root) {
   const form = $(root, "#gen-form");
   const box = root.querySelector(":scope > .error");
   const again = $(root, "#again");
+  const link = fromLink(root, ["prompt", "length", "temperature", "seed"]);
   outputs(root, { temperature: (x) => x.toFixed(1) });
   let last = null;
 
@@ -546,6 +559,7 @@ export function generate(root) {
       const r = await api("/generate", body);
       last = body;
       again.disabled = false;
+      share("generate", body);
       $(root, "#out").replaceChildren(el("span", {}, r.prompt), el("span", { class: "new" }, r.text));
       $(root, "#seed-used").textContent = `Seed ${body.seed}. Put it in the seed box to get this text again later.`;
     } catch (e) {
@@ -559,7 +573,9 @@ export function generate(root) {
     e.preventDefault();
     // always send a seed, a random one when left blank, so "Same seed again" can repeat any run
     const seed = form.seed.value === "" ? Math.floor(Math.random() * 1e6) : Number(form.seed.value);
-    run({ prompt: form.prompt.value, length: Number($(form, 'input[name="length"]').value), temperature: Number(form.temperature.value), seed });
+    run({ prompt: form.prompt.value, length: Number($(form, 'input[name="length"]').value), temperature: Number($(form, 'input[name="temperature"]').value), seed });
   });
   again.addEventListener("click", () => last && run(last));
+  // a link carries the seed, so opening it writes the same text again
+  if (link.has("seed")) form.requestSubmit();
 }

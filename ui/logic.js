@@ -277,3 +277,14 @@ function dilate(mask, w, h, r) {
   }
   return out;
 }
+
+// shareable links: "#/search?question=...&k=5" <-> {name, params}. Values are URL-encoded, so a "?" or "&"
+// typed in a question can't split the hash.
+export function parseHash(hash) {
+  const h = hash.replace(/^#\/?/, "");
+  const i = h.indexOf("?");
+  return i < 0 ? { name: h, params: new URLSearchParams() } : { name: h.slice(0, i), params: new URLSearchParams(h.slice(i + 1)) };
+}
+
+export const hashFor = (name, params) =>
+  `#/${name}?${new URLSearchParams(Object.entries(params).filter(([, v]) => v != null))}`;
