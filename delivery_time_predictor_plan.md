@@ -182,10 +182,10 @@ d.predict_minutes(b, cols)
 
 **Step 4. Try it by hand.**
 ```
-export API_KEY=dev
+export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")   # the server refuses keys under 32 characters
 uvicorn api.main:app --reload --reload-include '*.pkl'
 ```
-Open http://127.0.0.1:8000/docs, click Authorize and enter `dev`, then run `POST /delivery/v2`:
+Open http://127.0.0.1:8000/docs, click Authorize and paste the key (`echo $API_KEY`), then run `POST /delivery/v2`:
 - A good body gets 200 and minutes.
 - `"zone": "moon"` gets 422, naming the field.
 - No `weight_kg` gets 200.
@@ -201,11 +201,11 @@ Open http://127.0.0.1:8000/docs, click Authorize and enter `dev`, then run `POST
 - Check:
   ```
   docker build -t ai-lab .
-  docker run --rm -p 8000:8000 -e API_KEY=dev ai-lab
+  docker run --rm -p 8000:8000 -e API_KEY=$API_KEY ai-lab
   ```
   Then, in another terminal:
   ```
-  curl -s -X POST localhost:8000/delivery/v2 -H 'X-API-Key: dev' -H 'content-type: application/json' \
+  curl -s -X POST localhost:8000/delivery/v2 -H "X-API-Key: $API_KEY" -H 'content-type: application/json' \
     -d '{"distance_km":5,"zone":"centre","hour":17.5,"weekday":4,"payment":"cash"}'
   ```
   It returns `{"minutes": ...}`. Also check the size with `docker images ai-lab`: about 40 MB more than before.
