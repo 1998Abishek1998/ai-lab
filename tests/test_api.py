@@ -44,6 +44,7 @@ assert client.get("/health").json() == {"status": "ok"}
 assert client.get("/version").status_code == 401
 ver = client.get("/version", headers=auth).json()
 assert set(ver) == {"git_sha", "models"} and all(len(h) == 12 for h in ver["models"].values())
+assert "delivery_v2_model.pkl" in ver["models"], ver
 print("version:", ver)
 
 # ---------- request id: echoed back, made up when missing or unsafe ----------
@@ -243,6 +244,86 @@ if not url:
     assert classifier._cached_proba.cache_info().hits == hits + 1
     print("cache: repeat requests hit the lru_cache")
 
+# ---------- /delivery/v2 ----------
+from typing import get_args
+
+from apps import delivery_v2 as v2_app
+from api.schemas.delivery_v2 import Payment, Zone
+
+# the schema's lists are the training's: a zone renamed on one side only would encode as all zeros
+assert set(get_args(Zone)) == {*v2_app.ZONES, "unknown"}, get_args(Zone)
+assert set(get_args(Payment)) == set(v2_app.PAYMENTS), get_args(Payment)
+
+order = {"distance_km": 5, "zone": "centre", "hour": 17.5, "weekday": 4, "weight_kg": 2, "payment": "card"}
+assert post("/delivery/v2", order, headers={}).status_code == 401
+assert post("/delivery/v2/batch", {"deliveries": [order]}, headers={}).status_code == 401
+
+
+def minutes_v2(**change):
+    r = post("/delivery/v2", {**order, **change})
+    assert r.status_code == 200, r.text
+    return r.json()["minutes"]
+
+
+base = minutes_v2()
+print(f"delivery/v2, 5 km centre, Friday 17:30, 2 kg, card: {base} min")
+assert 5 < base < 200
+# effects built into the simulation (apps/delivery_v2.simulate); a model that lost one fails here
+assert minutes_v2(zone="centre") > minutes_v2(zone="suburbs") + 5   # rush hour hits the centre hardest
+assert minutes_v2(payment="cash") > minutes_v2(payment="card")      # change at the door
+assert minutes_v2(weight_kg=20) > minutes_v2(weight_kg=2) + 3       # heavy parcels, past 10 kg
+assert minutes_v2(weekday=6) < minutes_v2(weekday=2)                # weekends are faster
+assert minutes_v2(distance_km=12) > minutes_v2(distance_km=2)
+# weight not known: left out or null, same answer
+no_weight = {k: v for k, v in order.items() if k != "weight_kg"}
+r = post("/delivery/v2", no_weight)
+assert r.status_code == 200 and r.json()["minutes"] == minutes_v2(weight_kg=None), r.text
+
+for bad in (
+    {**order, "zone": "moon"},             # not a zone
+    {**order, "zone": "Centre"},           # names are exact
+    {**order, "payment": "crypto"},
+    {**order, "weekday": 7},
+    {**order, "weekday": 4.0},             # strict: a whole number, not a float
+    {**order, "distance_km": 99},          # above training range
+    {**order, "hour": 24},
+    {**order, "weight_kg": 0},             # below training range: null means not known
+    {**order, "weight_kg": "2"},           # string
+    {**order, "tip": 2},                   # unknown field
+    no_weight | {"zone": None},            # missing zone is "unknown", not null
+    {k: v for k, v in order.items() if k != "payment"},   # missing field
+):
+    assert post("/delivery/v2", bad).status_code == 422, bad
+print("delivery/v2 bad inputs: 422")
+
+# /delivery/v2/batch: same answers as one by one, in request order
+orders = [{**order, "zone": z, "payment": p, "weight_kg": w}
+          for z in ("centre", "airport", "unknown") for p in ("card", "cash") for w in (None, 25)]
+r = post("/delivery/v2/batch", {"deliveries": orders})
+assert r.status_code == 200, r.text
+assert r.json()["minutes"] == [minutes_v2(**o) for o in orders]
+print(f"delivery/v2/batch, {len(orders)} orders in one call: same answers as one by one")
+for bad in (
+    {"deliveries": []},
+    {"deliveries": [order] * 1001},
+    {"deliveries": [order, {**order, "zone": "moon"}]},   # one bad row fails the whole batch
+    {"deliveries": order},                                # an object, not a list
+):
+    assert post("/delivery/v2/batch", bad).status_code == 422, bad
+
+if not url:
+    # the API answers what the training code answers: serving can't drift from apps/delivery_v2.encode
+    import numpy as np
+    cols = {k: np.array([o[k] for o in orders], dtype=object if k in ("zone", "payment") else float)
+            for k in order}
+    expected = v2_app.predict_minutes(v2_app.load(), cols).round(1)
+    assert np.allclose(r.json()["minutes"], expected, atol=0.1), (r.json()["minutes"], expected)
+    from api.services import delivery_v2 as v2_service
+    hits = v2_service.predict_minutes.cache_info().hits
+    minutes_v2(hour=11), minutes_v2(hour=11)
+    assert v2_service.predict_minutes.cache_info().hits == hits + 1
+    print("delivery/v2: same minutes as apps.delivery_v2, repeat requests hit the lru_cache")
+
 # ---------- /search ----------
 def terms(question, k=5):
     r = post("/search", {"question": question, "k": k})
@@ -381,12 +462,13 @@ if not url:
     # ROUTES: a process serving only light endpoints never loads torch; a typo stops startup
     import subprocess, sys
     check = "import sys, api.main; assert 'sentence_transformers' not in sys.modules; print(sorted(api.main.app.openapi()['paths']))"
-    env = {**os.environ, "ROUTES": "anomaly,delivery"}
+    env = {**os.environ, "ROUTES": "anomaly,delivery,delivery_v2"}
     out = subprocess.run([sys.executable, "-c", check], env=env, capture_output=True, text=True)
     assert out.returncode == 0 and "/search" not in out.stdout and "/anomaly" in out.stdout, out.stderr
+    assert "/delivery/v2" in out.stdout, out.stdout
     out = subprocess.run([sys.executable, "-c", "import api.main"], env={**env, "ROUTES": "serch"}, capture_output=True, text=True)
     assert out.returncode != 0 and "unknown ['serch']" in out.stderr
-    print("routes: ROUTES=anomaly,delivery skips torch, a typo refuses to start")
+    print("routes: ROUTES=anomaly,delivery,delivery_v2 skips torch, a typo refuses to start")
 
     # UI_PASSWORD_HASH: unset means no /login (the key still works); malformed stops startup
     paths = "import api.main; print(sorted(api.main.app.openapi()['paths']))"

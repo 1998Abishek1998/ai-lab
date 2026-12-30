@@ -18,7 +18,7 @@ def _sha(path):
 
 # hashed once at startup: identifies the exact weights, so two servers can be compared
 # and a bad answer traced back to the file that produced it
-MODELS = {p.name: _sha(p) for p in sorted([*ROOT.glob("apps/*_weights.npz"), ROOT / "theories/glossary.md"]) if p.exists()}
+MODELS = {p.name: _sha(p) for p in sorted([*ROOT.glob("apps/*_weights.npz"), *ROOT.glob("apps/*_model.pkl"), ROOT / "theories/glossary.md"]) if p.exists()}
 
 
 @router.get("/version")
