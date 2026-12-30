@@ -2,6 +2,7 @@
 
 Setup: python3 -m apps.classify                           (train, saves apps/classify_weights.npz)
        python3 -m apps.train                              (train, saves apps/delivery_weights.npz)
+       python3 -m apps.delivery_v2                        (train, saves apps/delivery_v2_model.pkl)
        python3 -m apps.recommend                          (train, saves apps/recommend_weights.npz)
        python3 -m apps.tiny_lm                            (train, saves apps/tiny_lm_weights.npz)
        export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
@@ -26,7 +27,7 @@ from api.core.access_log import access_log
 from api.core.config import ROUTES, UI_PASSWORD_HASH
 from api.core.security import guard, validation_error
 
-ALL = ["anomaly", "classify", "delivery", "generate", "recommend", "search"]
+ALL = ["anomaly", "classify", "delivery", "delivery_v2", "generate", "recommend", "search"]
 chosen = ALL if ROUTES == "all" else [r.strip() for r in ROUTES.split(",")]
 if unknown := set(chosen) - set(ALL):
     raise RuntimeError(f"ROUTES: unknown {sorted(unknown)}, choose from {ALL} or 'all'")
