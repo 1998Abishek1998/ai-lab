@@ -1,6 +1,6 @@
 # Production layout on one machine:
 #   nginx   :443  TLS, rate limits, body cap        (deploy/nginx.conf)
-#   api           every endpoint except /search     (light: numpy models, a few MB)
+#   api           every endpoint except /search     (light: numpy and scikit-learn models, a few MB)
 #   search        /search only                      (heavy: torch + embedding model per worker)
 # Only nginx is reachable from outside.
 #
@@ -25,7 +25,7 @@ services:
     <<: *app
     environment:
       <<: *env
-      ROUTES: anomaly,classify,delivery,generate,recommend
+      ROUTES: anomaly,classify,delivery,delivery_v2,generate,recommend
       WORKERS: 4
 
   search:
