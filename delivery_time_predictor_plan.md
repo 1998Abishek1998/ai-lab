@@ -208,7 +208,7 @@ Open http://127.0.0.1:8000/docs, click Authorize and paste the key (`echo $API_K
   curl -s -X POST localhost:8000/delivery/v2 -H "X-API-Key: $API_KEY" -H 'content-type: application/json' \
     -d '{"distance_km":5,"zone":"centre","hour":17.5,"weekday":4,"payment":"cash"}'
   ```
-  It returns `{"minutes": ...}`. Also check the size with `docker images ai-lab`: about 40 MB more than before.
+  It returns `{"minutes": ...}`. The image size stays about the same: scikit-learn was already in it.
 - Commit: `build: scikit-learn in server image for delivery v2`.
 
 **Step 7. Backend docs.** Update `theories/api.md`, `contexts/delivery_v2.md` (the "Not in the API" decision) and `README.md` (Backend 7).
@@ -266,7 +266,9 @@ Open the UI through nginx, go through steps 11–13 once more, then `docker comp
 ## Decisions
 
 - **pickle, not skops or ONNX.** Stdlib, no new dependency. The risk: unpickling runs code, so only ever load the file our own training wrote, baked into the image. Never load one from a request or an upload. Move to skops if a model ever comes from somewhere else.
-- **scikit-learn in the server image.** It's needed to run the model. It adds about 40 MB to an image that already holds torch. Exporting the trees to numpy would avoid it, but that's a lot of code to save 40 MB.
+- **scikit-learn in the server image.** It's needed to run the model. It was already in the image, pulled in unpinned by `sentence-transformers`, so pinning it in `requirements-server.txt` adds no size. The pin matters because a pickle must be loaded by the scikit-learn version that saved it.
+
+
 - **A separate `/delivery/v2`, not a replacement.** v1 clients and tests keep working. Remove v1 later, in its own change, if nothing calls it.
 - **Train on all months for serving.** The study's splits were for choosing and measuring. Serving should see the newest data. The ceiling: drift keeps going, so retrain monthly. A schedule for that is not part of this plan.
 - **No prediction interval, no "months since start" feature, no DB.** Add one only when someone asks for it.

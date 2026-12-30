@@ -8,7 +8,7 @@ FROM python:3.13-slim
 WORKDIR /app
 # /search: CPU-only torch first (the default wheel pulls ~2 GB of CUDA), same version as requirements.txt
 RUN pip install --no-cache-dir torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
-# server deps only, pinned; sklearn and matplotlib are for training and tests
+# server deps only, pinned (scikit-learn included: /delivery/v2 runs on it); matplotlib is for training plots
 COPY requirements-server.txt .
 RUN pip install --no-cache-dir -r requirements-server.txt
 # bake the embedding model into the image: workers start without network, and the app user can't write a cache

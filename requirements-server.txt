@@ -7,5 +7,6 @@ fastapi==0.168.4
 starlette==1.11.2
 pydantic==2.14.4
 uvicorn[standard]==0.58.0
+scikit-learn==1.10.0  # runs /delivery/v2's pickled model: must be the version that saved it (also pulled in by sentence-transformers)
 sentence-transformers==6.3.0  # embeddings for /search
 transformers==5.27.1
