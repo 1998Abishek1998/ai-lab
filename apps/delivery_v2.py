@@ -1,8 +1,10 @@
 """Delivery time v2: six features, dirty data, baselines, from-scratch vs library models.
 
-Run:  python3 -m apps.delivery_v2   (prints the results table, saves assests/delivery_v2.png, then ok)
+Run:  python3 -m apps.delivery_v2   (prints the results table, saves assests/delivery_v2.png
+                                     and apps/delivery_v2_model.pkl for the API, then ok)
 Plan and results: contexts/delivery_v2.md. Separate from apps/train.py, which /delivery serves.
 """
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -263,6 +265,40 @@ def break_it(cols, tr, te):
 # Demo and checks
 # ============================================================
 
+# ============================================================
+# Part 7: the model the API serves (/delivery/v2)
+# ============================================================
+
+MODEL = Path(__file__).with_name("delivery_v2_model.pkl")
+SERVE_LR = 0.1   # what validation chose on the time split, the one that runs like production
+
+
+def fit_final(cols):
+    """Boosting on ALL cleaned rows, with stats from those rows. The splits above were for choosing
+    and measuring; serving should see the newest months too (the time split's drift)."""
+    stats = fit_stats(cols)
+    model = HistGradientBoostingRegressor(learning_rate=SERVE_LR, random_state=0)
+    return model.fit(encode(cols, stats), cols["minutes"]), stats
+
+
+def save(model, stats, path=MODEL):
+    # pickle runs code when loaded: only ever load the file this function wrote, never an upload
+    with open(path, "wb") as f:
+        pickle.dump({"model": model, "stats": stats}, f)
+
+
+def load(path=MODEL):
+    """{"model", "stats"}. Train once with `python3 -m apps.delivery_v2`, then serve from this file."""
+    with open(path, "rb") as f:
+        return pickle.load(f)
+
+
+def predict_minutes(bundle, cols):
+    """Dict of columns (distance_km, zone, hour, weekday, weight_kg, payment) -> (n,) minutes.
+    The API and the asserts both go through here, so serving encodes exactly like training."""
+    return bundle["model"].predict(encode(cols, bundle["stats"]))
+
+
 if __name__ == "__main__":
     import matplotlib
     matplotlib.use("Agg")
@@ -405,4 +441,11 @@ if __name__ == "__main__":
     out = Path(__file__).parents[1] / "assests" / "delivery_v2.png"
     fig.savefig(out, dpi=120)
     print(f"saved {out.relative_to(Path.cwd()) if out.is_relative_to(Path.cwd()) else out}")
+
+    # the served model: trained on every month, saved, and loads back to the same answers
+    final, final_stats = fit_final(cols)
+    save(final, final_stats)
+    sample = take(cols, np.arange(100))
+    assert np.array_equal(predict_minutes(load(), sample), final.predict(encode(sample, final_stats)))
+    print(f"saved {MODEL.name}")
     print("ok")
