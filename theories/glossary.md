@@ -458,6 +458,21 @@ The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
 **Event loop, thread pool and workers**: one server process answers many requests on one event loop. A plain `def` endpoint runs its maths in a thread pool, off the loop. Parsing the JSON body still happens on the loop, so a huge body pauses every other request in that process. `--workers 4` starts 4 processes, so the other 3 keep answering.
 - Example: during a 1,000,000-value `/anomaly` request (0.6 s), `/health` on the same single process waited up to 450 ms.
 
+**Enum field** (`Literal`): a text field that only accepts values from a fixed list. A typo is a `422`, not a value the model has never seen.
+- Example: `/delivery/v2` with `"zone": "centr"` gets `422`. Without the list, one-hot encoding would quietly turn it into all zeros and the model would still answer.
+
+**Optional field**: a field that may be left out or sent as `null`, meaning "not known". The model must have been trained to handle missing values in the same way.
+- Example: `/delivery/v2` without `weight_kg` gets the training median weight plus `weight_missing = 1`, exactly as a missing weight was handled in training.
+
+**Model file (serialisation)**: the trained model written to disk, so the server loads it at startup instead of training. Weights alone can go in `.npz`; a library model with its settings goes in a `pickle`.
+- Example: `apps/delivery_v2_model.pkl` is 240 KB: the boosting model plus the training statistics (fill values, means, stds, categories).
+
+**Unpickling runs code**: loading a pickle can run any code the file asks for, so only load files your own training wrote. It must also be loaded by the same library version that saved it.
+- Example: the server loads the `.pkl` baked into the image, never one from a request. `scikit-learn==1.10.0` is pinned once, in `requirements-server.txt`.
+
+**Training–serving skew**: the server prepares inputs slightly differently from training, so the model gets numbers it never learnt from and is quietly wrong. Fix: both call the same function.
+- Example: `weekday` read from a CSV as the string `"4"` matches no column in `one_hot(..., range(7))`, so the model sees no weekday at all. The API and the training asserts both call `delivery_v2.predict_minutes`, and a test checks they agree to 0.1 min.
+
 ## 12. Delivery-time net
 
 **Regression net**: a net that predicts a number rather than a class. It has one output, no softmax and an MSE loss.
@@ -597,13 +612,16 @@ The examples use logits `[2.0, 1.0, 0.1]` for the words cat, dog, car.
 - Example: with 30,000 rows and ~20 columns, alpha 10 gives the same MAE as plain linear regression, 5.48. There's nothing to overfit.
 
 **Gradient-boosted trees** (`HistGradientBoostingRegressor`): a sum of small decision trees, each fitted to the errors left by the trees before it. Trees split on thresholds, so they find interactions and step changes that one weight per feature can't.
-- Example: rush hour adds more time in the centre than in the suburbs. Linear regression stops at 5.48 MAE and boosting gets 4.17.
+- Example: rush hour adds more time in the centre than in the suburbs. Linear regression stops at 5.48 MAE and boosting gets 4.15.
 
 **Interaction**: one feature's effect depends on another's. A linear model adds effects up, so it can't represent it without a hand-made product column.
 - Example: rush hour adds 15 min in the centre (`10 × 1.5`) and 4 min in the suburbs (`10 × 0.4`).
 
 **Time-based split** (`time_split`): train on older rows and test on the newest, the way a model runs in production. A random split lets the model see the future.
 - Example: months 1–8 train, 9–10 validation, 11–12 test.
+
+**Final fit**: once the splits have picked the model and its settings and measured it, train once more on all the rows for serving. The test score stays the one measured before.
+- Example: `fit_final` trains boosting on all 12 months with lr 0.1, so the served model has seen the newest, slowest months the time split held back.
 
 **Drift**: the data changes over time, so a model trained on the past is off on the present. Only a time-based split shows it.
 - Example: delivery times creep up 1% a month. On the newest months, boosting's predictions come out 2.28 min too low.

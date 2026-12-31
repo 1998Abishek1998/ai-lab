@@ -425,18 +425,29 @@ Delivery time from 6 features on dirty synthetic data, from-scratch vs library m
 test MAE, minutes         random     time
 median per zone            10.36    10.99
 GD from scratch             5.48     5.51
-HistGradientBoosting        4.17     4.16
+HistGradientBoosting        4.15     4.16
 ```
 
 - Clean first: 150 negative durations and 60 never-closed orders (3 days) dropped. Left in, one 3-day row misses by ~4,290 minutes, and squared it outweighs thousands of normal rows.
 - Every fill value, mean, std, category list and per-zone median comes from the training rows only.
 - Linear models stop at 5.5 min: one weight per feature can't make rush hour hit the centre harder than the suburbs. Trees can.
-- The time split hides drift from MAE (4.17 vs 4.16) but the mean error shows it: +2.28 min on the newest months, +0.04 on a random split.
+- The time split hides drift from MAE (4.15 vs 4.16) but the mean error shows it: +2.28 min on the newest months, +0.04 on a random split.
 
 Watch out for:
 - lr 1.0 diverges (loss 1,385 to 4e169). Unscaled kg and km diverge even at lr 0.1, because they make the loss ~25× steeper. Scale first.
 - A real export marks "missing" as `None`, NaN or `""`, and text columns can be plain `str` arrays, not `object`. `missing()` handles all of them; `== None` doesn't.
 - A training column with zero spread has std 0, and dividing by it fills the features with NaN. Use std 1 for it.
+
+Serving it as `/delivery/v2` (API doc: [theories/api.md](api.md#post-deliveryv2)):
+- `fit_final` retrains on all 12 months for serving (lr 0.1, chosen on the time split). The splits were for choosing and measuring; the server should see the newest data. Drift keeps going, so retrain monthly.
+- `save` / `load` pickle the model together with its training stats (240 KB). One `predict_minutes(bundle, cols)` is called by both the API and the asserts, so serving can't encode differently from training.
+- 5 km, Friday 17:30, 2 kg, cash: centre 51.8 min, suburbs 31.7. The same order on Saturday 49.1, at 20 kg 56.9, with the weight left out 52.1.
+- The zone and payment lists live in three places: `apps/delivery_v2.py`, the schema's `Literal`, and `ui/logic.js` (`ZONES`, `PAYMENTS`). The API test and `tests/test_ui.mjs` each assert they match, so a renamed zone fails a test instead of silently encoding as all zeros.
+
+Watch out for:
+- A pickle runs code when loaded: only load the one your training wrote. Load it with the scikit-learn that saved it, or expect `InconsistentVersionWarning` and possibly wrong answers.
+- `weekday` must reach `encode` as a number. The string `"4"` (as read from a CSV) matches no column of `one_hot(..., range(7))`; `4.0` is fine, numpy compares it equal to `4`.
+- Shareable links: `fromLink` sets a dropdown only if the value is one of its options, picks the matching radio button, and ticks a checkbox for `1`, `true` or `on`. Setting `.value` on a radio group or a checkbox does nothing useful.
 
 ## apps/classify.py
 
