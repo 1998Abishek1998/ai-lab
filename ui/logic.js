@@ -90,6 +90,34 @@ export function parseTrips(text) {
   });
 }
 
+// same lists as api/schemas/delivery_v2.py
+export const ZONES = ["centre", "old_town", "harbour", "university", "suburbs", "airport", "unknown"];
+export const PAYMENTS = ["card", "cash", "wallet"];
+
+// /delivery/v2/batch file: CSV with a header naming distance_km,zone,hour,weekday,weight_kg,payment (any order,
+// extra columns ignored). A blank weight_kg means not known (null). Ranges are left to the server's 422.
+export function parseOrders(text) {
+  const [head, ...rows] = parseCsv(text);
+  const names = ["distance_km", "zone", "hour", "weekday", "weight_kg", "payment"];
+  const cols = names.map((c) => head?.indexOf(c) ?? -1);
+  if (cols.some((c) => c < 0)) throw new Error(`The first row must name the columns: ${names.join(",")}.`);
+  if (!rows.length) throw new Error("No orders found under the header row.");
+  if (rows.length > MAX_BATCH) throw new Error(`The file has ${rows.length.toLocaleString()} orders. Up to 1,000 per run: split it.`);
+  return rows.map((r, n) => {
+    const [distance_km, zone, hour, weekday, weight, payment] = cols.map((c) => r[c] ?? "");
+    const fail = (msg) => { throw new Error(`Line ${n + 2}: ${msg}`); };
+    const o = { distance_km: num(distance_km), zone, hour: num(hour), weekday: num(weekday),
+                weight_kg: weight === "" ? null : num(weight), payment };
+    for (const k of ["distance_km", "hour", "weight_kg"]) {
+      if (o[k] !== null && !Number.isFinite(o[k])) fail(`${k} is blank or not a number.`);
+    }
+    if (!ZONES.includes(zone)) fail(`zone '${zone}' isn't one of ${ZONES.join(", ")}.`);
+    if (!PAYMENTS.includes(payment)) fail(`payment '${payment}' isn't one of ${PAYMENTS.join(", ")}.`);
+    if (!Number.isInteger(o.weekday) || o.weekday < 0 || o.weekday > 6) fail(`weekday '${weekday}' must be a whole number 0 (Monday) to 6 (Sunday).`);
+    return o;
+  });
+}
+
 // pasted anomaly values: commas, spaces, semicolons or new lines between them
 export function parseValues(text) {
   const xs = text.split(/[\s,;]+/).filter(Boolean).map(num);

@@ -2,7 +2,7 @@
 // Run: node tests/test_ui.mjs   (prints ok)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hashFor, parseHash, remember, MIN_ON, photoToPixels, MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseTrips, parseValues, ticks, windowCap } from "../ui/logic.js";
+import { hashFor, parseHash, remember, MIN_ON, photoToPixels, MAX_VALUES, parseCsv, decimate, extent, inlineRuns, num, parseColumn, parseImages, parseOrders, parseTrips, parseValues, ZONES, PAYMENTS, ticks, windowCap } from "../ui/logic.js";
 
 const throws = (fn, part) => assert.throws(fn, (e) => e.message.includes(part), part);
 const row = (x) => Array(64).fill(x).join(",");
@@ -56,6 +56,26 @@ throws(() => parseTrips("distance_km,traffic,hour\n5,,3"), "Line 2: traffic is b
 throws(() => parseTrips("distance_km,traffic\n5,0"), "must name the columns");
 throws(() => parseTrips("distance_km,traffic,hour"), "No trips");
 throws(() => parseTrips("distance_km,traffic,hour\n" + Array(1001).fill("5,0,3").join("\n")), "Up to 1,000");
+
+// /delivery/v2 orders: any column order, extra columns ignored, blank weight is null, lists match the server
+const H = "distance_km,zone,hour,weekday,weight_kg,payment\n";
+assert.deepEqual(parseOrders("payment,id,weight_kg,weekday,hour,zone,distance_km\ncash,a,2,4,17.5,centre,5\ncard,b,,6,3,suburbs,12"), [
+  { distance_km: 5, zone: "centre", hour: 17.5, weekday: 4, weight_kg: 2, payment: "cash" },
+  { distance_km: 12, zone: "suburbs", hour: 3, weekday: 6, weight_kg: null, payment: "card" }]);
+throws(() => parseOrders(H + "5,moon,17.5,4,2,cash"), "Line 2: zone 'moon' isn't one of centre, old_town");
+throws(() => parseOrders(H + "5,centre,17.5,4,2,crypto"), "payment 'crypto'");
+throws(() => parseOrders(H + "5,centre,17.5,7,2,cash"), "weekday '7'");
+throws(() => parseOrders(H + "5,centre,17.5,2.5,2,cash"), "weekday '2.5'");
+throws(() => parseOrders(H + "5,centre,17.5,,2,cash"), "weekday ''");
+throws(() => parseOrders(H + "5,centre,,4,2,cash"), "hour is blank");
+throws(() => parseOrders(H + "5,centre,17.5,4,heavy,cash"), "weight_kg is blank or not a number");
+throws(() => parseOrders("distance_km,zone,hour\n5,centre,3"), "must name the columns");
+throws(() => parseOrders(H), "No orders");
+throws(() => parseOrders(H + Array(1001).fill("5,centre,3,0,2,card").join("\n")), "Up to 1,000");
+const schema = readFileSync(new URL("../api/schemas/delivery_v2.py", import.meta.url), "utf8");
+const literal = (name) => [...schema.match(new RegExp(`${name} = Literal\\[(.*)\\]`))[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+assert.deepEqual(ZONES, literal("Zone"));
+assert.deepEqual(PAYMENTS, literal("Payment"));
 
 // anomaly values and CSV columns
 assert.deepEqual(parseValues("1, 2;3\n4  5"), [1, 2, 3, 4, 5]);
@@ -144,6 +164,9 @@ assert.equal(parseHash(link).params.get("k"), "5");
 assert.ok(!parseHash(link).params.has("item"));                                   // null left out
 assert.equal(parseHash(hashFor("generate", { prompt: "The " })).params.get("prompt"), "The ");  // trailing space kept
 assert.equal(parseHash("#/delivery").name, "delivery");
+const v2 = parseHash(hashFor("delivery_v2", { distance_km: 5, zone: "old_town", weekday: 4, weight_kg: null, payment: "cash" }));
+assert.equal(v2.name, "delivery_v2");
+assert.deepEqual(Object.fromEntries(v2.params), { distance_km: "5", zone: "old_town", weekday: "4", payment: "cash" });  // unknown weight left out
 assert.equal(parseHash("").name, "");
 
 // saved history: newest first, a repeat moves up, at most cap per page, other pages untouched
