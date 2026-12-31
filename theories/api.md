@@ -10,6 +10,8 @@ One FastAPI server, the `api/` folder, with one endpoint per app in `apps/`.
 | POST | `/classify/batch` | yes | Up to 1,000 images in one call |
 | POST | `/delivery` | yes | How many minutes a delivery will take |
 | POST | `/delivery/batch` | yes | Up to 1,000 deliveries in one call |
+| POST | `/delivery/v2` | yes | Delivery minutes from 6 features: distance, zone, hour, weekday, weight, payment |
+| POST | `/delivery/v2/batch` | yes | Up to 1,000 of those in one call |
 | POST | `/search` | yes | Closest glossary entries to a question (`k` up to 20) |
 | POST | `/recommend` | yes | Top items a user hasn't rated yet, or the best items overall for a new user |
 | POST | `/recommend/similar` | yes | Items most like a given item |
@@ -24,13 +26,13 @@ api/
     security.py         API key check, body size cap, 422 handler that never echoes input
     access_log.py       one JSON line per request: id, client, path, status, ms
   routes/               URL path, HTTP method, auth. Nothing else
-    health.py  version.py  anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
+    health.py  version.py  anomaly.py  classify.py  delivery.py  delivery_v2.py  generate.py  recommend.py  search.py
   controllers/          request schema in -> call service -> response schema out
-    anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
+    anomaly.py  classify.py  delivery.py  delivery_v2.py  generate.py  recommend.py  search.py
   services/             the models as the server uses them (weights loaded once)
-    anomaly.py  classifier.py  delivery.py  generate.py  recommend.py  search.py
+    anomaly.py  classifier.py  delivery.py  delivery_v2.py  generate.py  recommend.py  search.py
   schemas/              request and response models: every validation rule lives here
-    common.py  anomaly.py  classify.py  delivery.py  generate.py  recommend.py  search.py
+    common.py  anomaly.py  classify.py  delivery.py  delivery_v2.py  generate.py  recommend.py  search.py
 apps/                   the maths and training, runnable on their own (python3 -m apps.classify)
 tests/test_api.py       calls every endpoint, in-process or against a live server
 deploy/nginx.conf       reverse proxy: TLS, rate limit per client, hard body cap, /search to its own service
@@ -56,6 +58,7 @@ To add an endpoint, e.g. `/search`:
 pip install -r requirements.txt
 python3 -m apps.classify    # train once: saves apps/classify_weights.npz, which the server loads
 python3 -m apps.train       # train once: saves apps/delivery_weights.npz, which the server loads
+python3 -m apps.delivery_v2 # train once: saves apps/delivery_v2_model.pkl, which the server loads
 export API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
 
 uvicorn api.main:app --reload --reload-include '*.npz'           # dev, http://127.0.0.1:8000; also restarts after a retrain
@@ -295,6 +298,54 @@ curl -X POST https://127.0.0.1:8443/delivery \
 
 Known gap: rush hour. The training data adds up to 8 min around 8:30 and 17:30. The 16-unit net learns one smooth hump peaking around 13:30 instead, so it is up to 8 min low at both rush peaks and a little high at midday. Distance and traffic are learned well. Fixes to try: more hidden units with longer training (64 units start to find both peaks), or feed the hour as `sin`/`cos` of the time of day.
 
+## POST /delivery/v2
+
+Predicts minutes with the `HistGradientBoostingRegressor` from `apps/delivery_v2.py` (test MAE 4.15 min, vs 10.36 for the per-zone median). The served model is trained on all 12 months with `learning_rate=0.1`, and saved with its training statistics (fill values, means, stds, categories) in `apps/delivery_v2_model.pkl`. The server and the training asserts both call `delivery_v2.predict_minutes`, so serving can't encode differently from training.
+
+`/delivery` (the 3-feature net) stays as it is.
+
+### Request body
+
+| Field | Type | Rule |
+|---|---|---|
+| `distance_km` | number | 0.5 to 15 |
+| `zone` | string | `centre`, `old_town`, `harbour`, `university`, `suburbs`, `airport`, or `unknown` |
+| `hour` | number | 0 up to, not including, 24. `17.5` is 5:30pm |
+| `weekday` | int | 0 (Monday) to 6 (Sunday) |
+| `weight_kg` | number or null | 0.1 to 30. Optional: leave it out or send `null` when not known, the same as a missing weight in training |
+| `payment` | string | `card`, `cash` or `wallet` |
+
+The ranges and lists are the training data's. Outside them the model would be guessing, so the request is refused with `422`. A misspelt zone is a `422` too, not a silent "unseen category".
+
+### Response
+
+| Field | Type | Meaning |
+|---|---|---|
+| `minutes` | float | Predicted delivery time, 1 decimal |
+
+### Examples
+
+```
+curl -X POST https://127.0.0.1:8443/delivery/v2 \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"distance_km": 5, "zone": "centre", "hour": 17.5, "weekday": 4, "weight_kg": 2, "payment": "cash"}'
+```
+
+All 5 km:
+
+| Input | Result |
+|---|---|
+| centre, Friday 17:30, 2 kg, cash | `{"minutes": 51.8}` |
+| suburbs, same | `{"minutes": 31.7}` |
+| centre, Friday 3am, 2 kg, card | `{"minutes": 44.8}` |
+| centre, Saturday 17:30, 2 kg, cash | `{"minutes": 49.1}` |
+| centre, Friday 17:30, 20 kg, cash | `{"minutes": 56.9}` |
+| centre, Friday 17:30, weight not known, cash | `{"minutes": 52.1}` |
+
+Known gap: drift. The data gets ~1% slower each month and no feature tells the model the date, so it will under-predict more as time passes. Retrain monthly (`python3 -m apps.delivery_v2`, then restart). See [contexts/delivery_v2.md](../contexts/delivery_v2.md#time-split-vs-random-split).
+
+The model file is a pickle: loading it runs code. The server only loads the one baked into the image by our own training, never one from a request or upload. It must be loaded by the scikit-learn version that wrote it, so it is pinned once, in `requirements-server.txt`, which `requirements.txt` includes.
+
 ## POST /search
 
 Semantic search over `theories/glossary.md` with `apps/search.py`. Each glossary entry is embedded once at startup (sentence-transformers `all-MiniLM-L6-v2`, runs locally) and stored as a unit-length row of `M`. A question is embedded the same way, and `M @ q` gives one cosine per entry.
@@ -422,12 +473,13 @@ One `(items, 8) @ (8,)` matvec plus a partial sort, microseconds. No cache: a lo
 
 ## Batch endpoints
 
-`POST /classify/batch` and `POST /delivery/batch` run up to 1,000 rows through one matmul. Same validation per row as the single endpoints, and one bad row fails the whole batch with `422`, so results always line up with the request. Results come back in request order.
+`POST /classify/batch`, `POST /delivery/batch` and `POST /delivery/v2/batch` run up to 1,000 rows in one model call. Same validation per row as the single endpoints, and one bad row fails the whole batch with `422`, so results always line up with the request. Results come back in request order.
 
 | Endpoint | Request | Response |
 |---|---|---|
 | `/classify/batch` | `{"images": [[64 pixels], ...]}` | `{"results": [<same as /classify>, ...]}` |
 | `/delivery/batch` | `{"deliveries": [{"distance_km": 5, "traffic": 0, "hour": 3}, ...]}` | `{"minutes": [25.3, ...]}` |
+| `/delivery/v2/batch` | `{"deliveries": [{<same as /delivery/v2>}, ...]}` | `{"minutes": [51.8, ...]}` |
 
 ## Scaling
 
@@ -442,7 +494,7 @@ Measured on 8 cores, `ab -c 50`:
 A request costs about 370 µs, almost all of it HTTP, JSON and validation. The model itself takes 5 µs (`/delivery`) to 9 µs (`/classify`). So:
 - **Batch first.** Sending 1,000 rows per call is about 200× the throughput of 1,000 calls.
 - **Then workers.** `--workers` (env `WORKERS` in Docker) about one per core. Every worker loads its own copy of the weights (a few KB), and nothing is shared, so more containers behind a load balancer scale the same way.
-- **The cache is small.** `/delivery` and `/classify` keep an `lru_cache` of 10,000 recent inputs per worker. A repeat input skips the forward pass, which saves at most about 2%. A shared cache such as Redis would cost a network round trip (~100 µs+) to save 5–9 µs, so there isn't one. The batch endpoints skip the cache: one matmul is cheaper than 1,000 lookups.
+- **The cache is small.** `/delivery`, `/delivery/v2` and `/classify` keep an `lru_cache` of 10,000 recent inputs per worker. A repeat input skips the forward pass, which saves at most about 2%. A shared cache such as Redis would cost a network round trip (~100 µs+) to save 5–9 µs, so there isn't one. The batch endpoints skip the cache: one matmul is cheaper than 1,000 lookups.
 
 ## Errors
 
@@ -467,6 +519,9 @@ A request costs about 370 µs, almost all of it HTTP, JSON and validation. The m
 | `/classify` with `true`, `NaN` or a value outside 0..16 | not a finite number in range |
 | `/delivery {"distance_km": 100, "traffic": 0, "hour": 3}` | outside the training range 0.5..15 km |
 | `/delivery/batch` with 1,001 rows, or an empty list | 1 to 1,000 rows |
+| `/delivery/v2 {..., "zone": "moon"}` | not one of the zones |
+| `/delivery/v2 {..., "payment": "crypto"}` | not card, cash or wallet |
+| `/delivery/v2 {..., "weekday": 7}` or `"hour": 24` or `"weight_kg": 0` | outside the training range |
 | `/search {"question": "   "}` | empty after trimming spaces |
 | `/search {"question": "angle", "k": 21}` | k must be 1 to 20 |
 | `/search {"question": 42}` | not a string |
@@ -503,6 +558,7 @@ Each endpoint is tested with data where the right answer is known in advance. Wi
 | `/anomaly` | Steady values around 100 with one spike or drop injected | Written by hand in the test, plus 1,000,000 `random.gauss(100, 10)` values with one `+200` | The injected point is the only one that should be flagged |
 | `/classify` | The 360 test images of sklearn's digits | `sklearn.datasets.load_digits`, split with `apps.classify.split`, so the model never saw them | Each image has its label |
 | `/delivery` | Hand-picked trips at 3am | The data formula in `apps/train.py` without noise: `10 + 3 × km × (1 + traffic)` | 5 km empty roads is 25 min, 10 km jammed is 70 min |
+| `/delivery/v2` | The same rows through `apps.delivery_v2.predict_minutes`, plus effects built into the simulation | `apps/delivery_v2.py` | API equals the model to 0.1 min; centre at 17:30 slower than suburbs, cash slower than card, 20 kg slower than 2 kg, weekend faster |
 | `/search` | Questions worded differently from the entry they should find | Written by hand against `theories/glossary.md` | "angle between vectors" should find Cosine similarity, without sharing its words |
 | `/recommend` | The saved model's own ratings and item genres | `apps/recommend_weights.npz` | Picks must never include an already-rated item; a new user gets the highest-bias items; the most similar item shares the genre |
 
@@ -525,4 +581,5 @@ Batch endpoints get one more check: the batch answer must equal the single-endpo
 - **`/anomaly`**: any time series. Export a column (latency, sales per day, sensor readings) as a JSON list of numbers. Start with `window` about the length of one normal cycle (60 for per-minute data with hourly patterns), then lower `k` if real incidents are missed, raise it if normal noise is flagged.
 - **`/classify`**: only 8×8 images, 0..16, ink high, digit centred. A photo or a 28×28 MNIST image has to be converted first, or the answers are meaningless. Check `unsure` on anything that isn't a clean digit.
 - **`/delivery`**: only trips inside the training ranges (0.5 to 15 km, traffic 0 to 1). It's trained on synthetic data, so compare against the formula above, not against real deliveries.
+- **`/delivery/v2`**: only rows inside the training ranges and lists. Trained on synthetic data with the same columns as a real export: to use real data, load the export into the same dict of columns in `apps/delivery_v2.py` and retrain.
 - **`/search`**: questions in your own words. Add a new entry to `theories/glossary.md`, restart, and check that a question about it finds it in the top 3. If a question finds the wrong entry, add it to the `checks` in `apps/search.py` so it stays fixed.
