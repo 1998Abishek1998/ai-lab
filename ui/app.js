@@ -331,12 +331,24 @@ function drawRuns(name) {
       el("time", { datetime: new Date(r.at).toISOString() }, when(r.at)))))));
 }
 
-// Fill the named inputs from the link and return its params. Range inputs clamp a value out of range themselves.
+// Fill the named controls from the link and return its params. Range inputs clamp a value out of range themselves.
+// A radio group picks the radio with that value, a checkbox is ticked by "1", "true" or "on", and a select or radio
+// value that isn't an option is ignored, so the default stays instead of a blank.
 export function fromLink(root, names) {
   const { params } = parseHash(location.hash);
   for (const n of names) {
-    const input = root.querySelector(`input[name="${n}"], textarea[name="${n}"]`);
-    if (input && params.has(n)) input.value = params.get(n);
+    if (!params.has(n)) continue;
+    const v = params.get(n);
+    const input = root.querySelector(`input[name="${n}"], textarea[name="${n}"], select[name="${n}"]`);
+    if (!input) continue;
+    if (input.type === "radio") {
+      const pick = [...root.querySelectorAll(`input[type="radio"][name="${n}"]`)].find((r) => r.value === v);
+      if (pick) pick.checked = true;
+    } else if (input.type === "checkbox") {
+      input.checked = ["1", "true", "on"].includes(v);
+    } else if (input.tagName !== "SELECT" || [...input.options].some((o) => o.value === v)) {
+      input.value = v;
+    }
   }
   return params;
 }
