@@ -1,7 +1,7 @@
 # Delivery time v2: six features, baselines, library models
 
 Built. Code: [apps/delivery_v2.py](../apps/delivery_v2.py). Run from the repo root: `python3 -m apps.delivery_v2`, which prints `ok` when every assert passes.
-Separate from `apps/train.py`: the `/delivery` endpoint keeps serving the 3-feature net, so the API and its tests don't change.
+Served as `/delivery/v2` (see [theories/api.md](../theories/api.md#post-deliveryv2)). `/delivery` keeps serving the 3-feature net from `apps/train.py`, so its clients and tests don't change.
 
 ## Goal
 
@@ -116,7 +116,7 @@ Plot: loss curves for lr ×1, ×10 and unscaled on one log-scale axis.
 - **Synthetic first, same columns as a real export.** The pipeline shouldn't care where the CSV came from.
 - **Every statistic comes from training only** (fill values, means, stds, categories, per-zone medians). Otherwise the test set leaks into the model.
 - **MAE, not RMSE, as the headline.** It's in minutes and it's what a customer feels; the 10% long delays would dominate RMSE.
-- **Not in the API.** Serving needs a new schema and tests. Add it as `/delivery/v2` only once the results table says it's worth it.
+- **Served as `/delivery/v2`.** The results table says it's worth it (4.15 vs 10.36 min). For serving, `fit_final` trains boosting on **all 12 months** with `learning_rate=0.1`: the study's splits were for choosing and measuring, and serving should see the newest data, since the time split showed a 2.28 min under-prediction on the newest months. lr 0.1 is what validation chose on the time split. Saved with its training stats via `pickle` to `apps/delivery_v2_model.pkl`; API and asserts share `predict_minutes`. Drift keeps going, so retrain monthly.
 - **pandas?** Not in `requirements.txt` (it may be on your machine anyway; nothing imports it). A dict of numpy columns plus boolean masks covers the cleaning and the per-zone grouping. Add pandas only if the cleaning step gets painful.
 
 ## Results (seed 0, 30,000 orders, 29,790 after cleaning)
