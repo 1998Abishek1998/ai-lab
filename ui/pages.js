@@ -335,6 +335,42 @@ export function delivery(root) {
   });
 }
 
+// ---------- Delivery v2 ----------
+
+export function delivery_v2(root) {
+  const box = root.querySelector(":scope > .error");
+  const field = (n) => $(root, `[name="${n}"]`);
+  const weight = field("weight_kg"), unknown = field("weight_unknown");
+  const params = fromLink(root, ["distance_km", "zone", "hour", "weekday", "weight_kg", "weight_unknown", "payment"]);
+  if (!params.has("weekday")) field("weekday").value = String((new Date().getDay() + 6) % 7);  // JS: 0 = Sunday; API: 0 = Monday
+  outputs(root, { distance_km: (x) => x.toFixed(1), hour: clock, weight_kg: (x) => x.toFixed(1) });
+
+  const read = () => ({
+    distance_km: Number(field("distance_km").value),
+    zone: field("zone").value,
+    hour: Number(field("hour").value),
+    weekday: Number(field("weekday").value),
+    weight_kg: unknown.checked ? null : Number(weight.value),
+    payment: $(root, 'input[name="payment"]:checked').value,
+  });
+
+  const go = live(async (signal) => {
+    clearError(box, root);
+    weight.disabled = unknown.checked;
+    try {
+      const { minutes } = await api("/delivery/v2", read(), { signal });
+      $(root, "#minutes").textContent = minutes.toFixed(1);
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      showError(box, e, root);
+    }
+  });
+  // every control: sliders fire input, selects, radios and the checkbox fire change
+  root.querySelector(".controls").addEventListener("input", go);
+  root.querySelector(".controls").addEventListener("change", go);
+  go();
+}
+
 // ---------- Anomalies ----------
 
 function gauss() {

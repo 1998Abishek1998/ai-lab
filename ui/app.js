@@ -133,8 +133,8 @@ export function showError(box, err, root) {
   box.hidden = false;
   const left = [];
   for (const f of err.fields ?? []) {
-    // input or textarea, never the <output> of the same name beside a slider
-    const input = f.where === f.name && root?.querySelector(`input[name="${CSS.escape(f.name)}"], textarea[name="${CSS.escape(f.name)}"]`);
+    // input, textarea or select, never the <output> of the same name beside a slider
+    const input = f.where === f.name && root?.querySelector(`input[name="${CSS.escape(f.name)}"], textarea[name="${CSS.escape(f.name)}"], select[name="${CSS.escape(f.name)}"]`);
     if (!input) { left.push(f); continue; }
     input.setAttribute("aria-invalid", "true");
     // inside the label, so it is read with the field's name and sits under the input
