@@ -60,6 +60,10 @@ Scaling numbers and what to batch: [theories/api.md](theories/api.md#scaling).
 
 ## Docs
 
+```
+    uvicorn api.main:app --reload --reload-include '*.npz' --reload-include '*.pkl' --env-file .env
+```
+
 - [theories/glossary.md](theories/glossary.md): every term, with a small example you can check by hand.
 - [theories/notes.md](theories/notes.md): what each file taught, results and gotchas.
 - [theories/api.md](theories/api.md): API structure, security, endpoints, examples and errors.
