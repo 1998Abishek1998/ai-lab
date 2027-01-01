@@ -1,7 +1,7 @@
 // One function per page. Each gets the <main> with its template already cloned in.
 // Model output always goes in as text (el(), textContent), never as HTML.
 import { api, checkServer, clearError, el, fromLink, live, logOut, plot, setKey, setSession, share, showError, signedIn, table, takeEnded, wireBatch } from "./app.js";
-import { MAX_VALUES, decimate, extent, inlineRuns, parseColumn, parseImages, parseTrips, parseValues, photoToPixels, windowCap } from "./logic.js";
+import { MAX_VALUES, decimate, extent, inlineRuns, parseColumn, parseImages, parseOrders, parseTrips, parseValues, photoToPixels, windowCap } from "./logic.js";
 
 const $ = (root, sel) => root.querySelector(sel);
 const pct = (p) => `${(p * 100).toFixed(1)}%`;
@@ -337,6 +337,8 @@ export function delivery(root) {
 
 // ---------- Delivery v2 ----------
 
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
 export function delivery_v2(root) {
   const box = root.querySelector(":scope > .error");
   const field = (n) => $(root, `[name="${n}"]`);
@@ -377,6 +379,10 @@ export function delivery_v2(root) {
       now = [hour, single.minutes];
       $(root, "#minutes").textContent = single.minutes.toFixed(1);
       drawChart();
+      // hashFor drops nulls, so an unknown weight travels as weight_unknown=1
+      share("delivery_v2", { ...order, weight_unknown: order.weight_kg === null ? 1 : null },
+        `${order.distance_km} km, ${order.zone.replace("_", " ")}, ${DAYS[order.weekday]} ${clock(hour)}, ` +
+        `${order.weight_kg === null ? "weight not known" : `${order.weight_kg} kg`}, ${order.payment}: ${single.minutes.toFixed(1)} min`);
     } catch (e) {
       if (e.name === "AbortError") throw e;
       showError(box, e, root);
@@ -386,6 +392,18 @@ export function delivery_v2(root) {
   root.querySelector(".controls").addEventListener("input", go);
   root.querySelector(".controls").addEventListener("change", go);
   go();
+
+  wireBatch($(root, "#batch-delivery_v2"), {
+    name: "delivery_v2_results.csv",
+    parse: parseOrders,
+    run: async (deliveries) => {
+      const { minutes } = await api("/delivery/v2/batch", { deliveries });
+      return {
+        headers: ["distance_km", "zone", "hour", "weekday", "weight_kg", "payment", "minutes"],
+        rows: deliveries.map((d, i) => [d.distance_km, d.zone, d.hour, d.weekday, d.weight_kg ?? "", d.payment, minutes[i]]),
+      };
+    },
+  });
 }
 
 // ---------- Anomalies ----------
