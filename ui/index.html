@@ -18,6 +18,7 @@
       <a href="#/connect">Connect</a>
       <a href="#/digits">Digits</a>
       <a href="#/delivery">Delivery time</a>
+      <a href="#/delivery_v2">Delivery time v2</a>
       <a href="#/anomaly">Anomalies</a>
       <a href="#/search">Glossary search</a>
       <a href="#/recommend">Recommendations</a>
@@ -128,6 +129,68 @@
     <p class="note">CSV with a header row <code>distance_km,traffic,hour</code>. Up to 1,000 rows. The download adds a <code>minutes</code> column.</p>
     <div class="row">
       <input type="file" accept=".csv,.txt" aria-label="Trips file">
+      <button type="button" data-run>Run file</button>
+    </div>
+    <div class="error" role="alert" hidden></div>
+    <div data-out></div>
+  </section>
+</template>
+
+<template id="page-delivery_v2">
+  <h1>Delivery time v2</h1>
+  <p class="path">POST /delivery/v2</p>
+  <p class="lede">Six inputs, one boosted model. Ranges are the training data's: outside them the model would be guessing.</p>
+  <div class="bench">
+    <div class="controls">
+      <label class="field"><span>Distance <output name="distance_km"></output> km</span>
+        <input type="range" name="distance_km" min="0.5" max="15" step="0.5" value="5"></label>
+      <label class="field"><span>Zone</span>
+        <select name="zone">
+          <option value="centre" selected>Centre</option>
+          <option value="old_town">Old town</option>
+          <option value="harbour">Harbour</option>
+          <option value="university">University</option>
+          <option value="suburbs">Suburbs</option>
+          <option value="airport">Airport</option>
+          <option value="unknown">Unknown</option>
+        </select></label>
+      <label class="field"><span>Time of day <output name="hour"></output></span>
+        <input type="range" name="hour" min="0" max="23.75" step="0.25" value="17.5"></label>
+      <label class="field"><span>Day</span>
+        <select name="weekday">
+          <option value="0">Monday</option>
+          <option value="1">Tuesday</option>
+          <option value="2">Wednesday</option>
+          <option value="3">Thursday</option>
+          <option value="4">Friday</option>
+          <option value="5">Saturday</option>
+          <option value="6">Sunday</option>
+        </select></label>
+      <label class="field"><span>Parcel weight <output name="weight_kg"></output> kg</span>
+        <input type="range" name="weight_kg" min="0.1" max="30" step="0.1" value="2"></label>
+      <label class="check"><input type="checkbox" name="weight_unknown"> Weight not known</label>
+      <fieldset class="field choices">
+        <legend>Payment</legend>
+        <label class="check"><input type="radio" name="payment" value="card" checked> Card</label>
+        <label class="check"><input type="radio" name="payment" value="cash"> Cash</label>
+        <label class="check"><input type="radio" name="payment" value="wallet"> Wallet</label>
+      </fieldset>
+    </div>
+    <div class="answer" aria-live="polite">
+      <p class="verdict"><span class="big" id="minutes">–</span><span>minutes</span></p>
+    </div>
+  </div>
+  <div class="error" role="alert" hidden></div>
+  <figure class="sheet chart-wrap">
+    <figcaption>Rush hour hits the centre hardest: switch the zone to see the peaks move.</figcaption>
+    <svg class="chart" id="curve" role="img" aria-label="Predicted minutes by hour of day"></svg>
+  </figure>
+  <section class="batch" id="batch-delivery_v2">
+    <h2>Many deliveries at once</h2>
+    <p class="path">POST /delivery/v2/batch</p>
+    <p class="note">CSV with a header row <code>distance_km,zone,hour,weekday,weight_kg,payment</code>. A blank <code>weight_kg</code> means not known. Up to 1,000 rows. The download adds a <code>minutes</code> column.</p>
+    <div class="row">
+      <input type="file" accept=".csv,.txt" aria-label="Deliveries file">
       <button type="button" data-run>Run file</button>
     </div>
     <div class="error" role="alert" hidden></div>

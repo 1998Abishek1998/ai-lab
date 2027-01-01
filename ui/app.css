@@ -150,6 +150,15 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--
 /* a message under a field makes that label taller: keep the buttons level with the inputs, not the messages */
 .key-form:has(.field-error) { align-items: start; }
 .key-form:has(.field-error) > button { margin-top: calc(var(--t-sm) * 1.45 + 4px); }
+select {
+  font: inherit; font-size: var(--t-md); color: var(--ink);
+  background: var(--sheet); border: 1px solid var(--grid); border-radius: 3px;
+  padding: 0 var(--u); min-height: 40px;
+}
+.check { display: flex; align-items: center; gap: var(--u); font-size: var(--t-sm); color: var(--graphite); cursor: pointer; }
+.check input { accent-color: var(--plot); margin: 0; }
+.choices { border: 0; padding: 0; margin: 0; }
+.choices legend { padding: 0; margin-bottom: 4px; }
 input[type="range"] { width: 100%; accent-color: var(--plot); margin: 4px 0; }
 input[type="file"] { font: inherit; font-size: var(--t-sm); color: var(--graphite); max-width: 100%; }
 
