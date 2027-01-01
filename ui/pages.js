@@ -354,12 +354,29 @@ export function delivery_v2(root) {
     payment: $(root, 'input[name="payment"]:checked').value,
   });
 
+  let curve = null, curveFor = "", now = null;
+  const drawChart = () => plot($(root, "#curve"), {
+    line: curve ? HOURS.map((h, i) => [h, curve[i]]) : [],
+    marker: now,
+    x: [0, 24], y: [0, 120],  // fixed axis, as on v1: a slower zone visibly lifts the curve
+    xTicks: [0, 6, 12, 18, 24], xFmt: (h) => `${h}:00`, yFmt: (m) => `${m}`,
+  });
+
   const go = live(async (signal) => {
     clearError(box, root);
     weight.disabled = unknown.checked;
+    const order = read();
     try {
-      const { minutes } = await api("/delivery/v2", read(), { signal });
-      $(root, "#minutes").textContent = minutes.toFixed(1);
+      const { hour, ...rest } = order;
+      const key = JSON.stringify(rest);  // every field but hour: dragging the hour only moves the marker
+      const [single, batch] = await Promise.all([
+        api("/delivery/v2", order, { signal }),
+        key === curveFor ? null : api("/delivery/v2/batch", { deliveries: HOURS.map((h) => ({ ...rest, hour: h })) }, { signal }),
+      ]);
+      if (batch) { curve = batch.minutes; curveFor = key; }
+      now = [hour, single.minutes];
+      $(root, "#minutes").textContent = single.minutes.toFixed(1);
+      drawChart();
     } catch (e) {
       if (e.name === "AbortError") throw e;
       showError(box, e, root);
