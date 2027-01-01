@@ -290,7 +290,7 @@ export function wireBatch(section, { parse, run, name }) {
 
 // ---------- router ----------
 
-const TITLES = { connect: "Connect", digits: "Digits", delivery: "Delivery time", anomaly: "Anomalies", search: "Glossary search", recommend: "Recommendations", generate: "Text generator" };
+const TITLES = { connect: "Connect", digits: "Digits", delivery: "Delivery time", delivery_v2: "Delivery time v2", anomaly: "Anomalies", search: "Glossary search", recommend: "Recommendations", generate: "Text generator" };
 
 let current = null;  // the page on screen
 
