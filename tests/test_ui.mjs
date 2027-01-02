@@ -104,6 +104,7 @@ assert.deepEqual(extent(long), [-50, 900]);   // no RangeError on 1M values, unl
 assert.deepEqual(ticks(0, 120, 4), [0, 50, 100]);
 assert.deepEqual(ticks(0, 24, 6), [0, 5, 10, 15, 20]);
 assert.deepEqual(ticks(-1.3, 1.3, 4), [-1, 0, 1]);          // raw step 0.65 rounds up to 1
+assert.equal(ticks(1e20 - 1, 1e20 + 1, 4).length, 1);        // step below float precision: ends, no hang
 
 // glossary markdown runs
 assert.deepEqual(inlineRuns("**Vector**: a list, `[5, 2]`."), [["strong", "Vector"], ["text", ": a list, "], ["code", "[5, 2]"], ["text", "."]]);

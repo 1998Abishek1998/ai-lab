@@ -2,7 +2,7 @@
 import os
 import re
 
-from api.core.password import parse
+from api.core.password import check
 
 # API keys, one per client, so one client can be cut off without touching the others.
 #   API_KEYS="shop=<key>,mobile=<key>"   name=key pairs; the name shows up in the access log
@@ -38,7 +38,7 @@ API_KEYS = _parse_keys(os.environ.get("API_KEYS", ""), os.environ.get("API_KEY",
 UI_PASSWORD_HASH = os.environ.get("UI_PASSWORD_HASH", "").strip() or None
 if UI_PASSWORD_HASH:
     try:
-        parse(UI_PASSWORD_HASH)
+        check("", UI_PASSWORD_HASH)  # one scrypt run: also catches n, r, p that scrypt refuses (~50 ms, once)
     except ValueError as e:
         raise RuntimeError(str(e)) from None
 
