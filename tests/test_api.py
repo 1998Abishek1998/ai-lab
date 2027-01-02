@@ -490,7 +490,10 @@ if not url:
 # ---------- size cap: refused before parsing ----------
 r = client.post("/anomaly", content=b" " * (33 * 1024 * 1024), headers={**auth, "Content-Type": "application/json"})
 assert r.status_code == 413
-print("oversized body: 413")
+if not url:  # nginx buffers and sets Content-Length, so only the app itself sees this
+    r = client.post("/anomaly", content=iter([b'{"values": [1, 2, 3]}']), headers={**auth, "Content-Type": "application/json"})
+    assert r.status_code == 411, r.status_code
+print("oversized body: 413, chunked body: 411")
 
 # ---------- a big request stays fast ----------
 big = [random.gauss(100, 10) for _ in range(1_000_000)]

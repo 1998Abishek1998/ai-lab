@@ -76,8 +76,10 @@ async def guard(request: Request, call_next):
         request.state.client = caller(request.headers.get("x-api-key"), request.headers.get("authorization"))
         if request.state.client is None:
             return JSONResponse(UNAUTHORISED, status_code=401, headers=CHALLENGE)
-    # ponytail: trusts Content-Length; a chunked body without one gets through.
-    # In prod the reverse proxy (nginx client_max_body_size) is the hard cap.
+    # a chunked body has no Content-Length to check, so it's refused: JSON clients always send one,
+    # and nginx (client_max_body_size) buffers bodies and passes a Content-Length on
+    if "transfer-encoding" in request.headers:
+        return JSONResponse({"detail": "send a Content-Length, chunked bodies are refused"}, status_code=411)
     size = request.headers.get("content-length", "0")
     if not size.isdecimal() or int(size) > MAX_BODY:  # isdecimal: "²" is a digit but int() rejects it
         return JSONResponse({"detail": "body too large"}, status_code=413)
