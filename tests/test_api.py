@@ -424,7 +424,7 @@ r = post("/generate", {"prompt": "naïve 日本 🙂", "length": 50, "seed": 0})
 assert r.status_code == 200 and r.json()["prompt"] == "naïve 日本 🙂", r.text
 print("generate, unicode prompt:", repr(r.json()["text"][:40]))
 for bad in [{}, {"prompt": ""}, {"prompt": "a" * 501}, {"prompt": 42}, {"prompt": "a", "length": 0},
-            {"prompt": "a", "length": 1001}, {"prompt": "a", "temperature": 0}, {"prompt": "a", "temperature": 2.5},
+            {"prompt": "a", "length": 1001}, {"prompt": "a", "temperature": 0}, {"prompt": "a", "temperature": 1e-320}, {"prompt": "a", "temperature": 2.5},
             {"prompt": "a", "seed": -1}, {"prompt": "a", "lenght": 5}]:
     assert post("/generate", bad).status_code == 422, bad
 print("generate bad inputs: 422")
@@ -482,6 +482,9 @@ if not url:
     assert out.returncode == 0 and "/login" in out.stdout, out.stderr
     out = subprocess.run([sys.executable, "-c", "import api.main"], env={**env, "UI_PASSWORD_HASH": "scrypt$16384$8$1$aa$bb"}, capture_output=True, text=True)
     assert out.returncode != 0 and "UI_PASSWORD_HASH must look like" in out.stderr, out.stderr
+    bad_n = f"scrypt:1000:8:1:{'00' * 16}:{'00' * 32}"   # well formed, but scrypt needs n a power of 2
+    out = subprocess.run([sys.executable, "-c", "import api.main"], env={**env, "UI_PASSWORD_HASH": bad_n}, capture_output=True, text=True)
+    assert out.returncode != 0 and "power of 2" in out.stderr, out.stderr
     print("login: off without a hash (404), a malformed hash refuses to start")
 
 # ---------- size cap: refused before parsing ----------

@@ -169,7 +169,10 @@ export function ticks(lo, hi, count = 5) {
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw);
   const out = [];
-  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) out.push(+t.toFixed(10));
+  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) {
+    out.push(+t.toFixed(10));
+    if (t + step === t) break;  // step under float precision at t (e.g. values near 1e20): would loop forever
+  }
   return out;
 }
 
