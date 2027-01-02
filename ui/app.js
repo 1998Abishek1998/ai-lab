@@ -312,7 +312,13 @@ export function share(name, params, summary) {
 // Saved history in localStorage: questions, prompts, settings and a one-line result. Never the key.
 const RUNS = "ai-lab-runs";
 let pending;
-const runs = () => { try { return JSON.parse(localStorage.getItem(RUNS)) ?? []; } catch { return []; } };
+// storage can hold anything (another version, a hand edit): keep only entries drawRuns can show
+const runs = () => {
+  try {
+    const list = JSON.parse(localStorage.getItem(RUNS));
+    return Array.isArray(list) ? list.filter((r) => typeof r?.name === "string" && typeof r.hash === "string" && Number.isFinite(r.at)) : [];
+  } catch { return []; }
+};
 const saveRuns = (list) => { try { localStorage.setItem(RUNS, JSON.stringify(list)); } catch { /* storage off or full: no history */ } };
 
 function drawRuns(name) {
